@@ -65,6 +65,31 @@ CVE-2026-66034
 CVE-2026-66035
 
 # =============================================================================
+# libyaml / libyaml-0-2: CVE-2026-44842 — unbounded collection recursion depth
+# in the YAML parser (deeply-nested input exhausts the stack -> DoS; no CVSS
+# score published, severity UNKNOWN). The runtime image pins
+# libyaml-0-2=0.2.7-1 from Debian sid (see Dockerfile "TEMPORARY SID PINS"),
+# which carries the upstream fix (commit 51843fe, the configurable collection
+# recursion-depth cap first tagged 0.2.6-rc.1).
+#
+# WHY SUPPRESSED ANYWAY: Trivy evaluates packages against the image's release
+# (trixie), where CVE-2026-44842 is still FixedVersion=None (tracker: trixie
+# <vulnerable> at 0.2.5-2; fixed only in sid 0.2.7-1 / forky 0.2.6-1) — so ANY
+# installed libyaml is flagged, including the actually-fixed 0.2.7-1, until
+# trixie ships the fix and the advisory data propagates. Remove this entry
+# (and the sid pin) once trixie carries a fixed libyaml.
+#
+# Defense-in-depth context: libyaml is linked ONLY by the bundled Fluent Bit
+# binary, which uses it to parse Fluent Bit's own YAML configuration files —
+# operator-supplied, never derived from remote telemetry. The Go agent is
+# built CGO_ENABLED=0 (fully static) and parses YAML with the pure-Go yaml.v3,
+# so it never calls into the C library. Triggering the DoS would require an
+# operator to install a maliciously deep YAML config; no remote/ingest path
+# reaches libyaml.
+# =============================================================================
+CVE-2026-44842
+
+# =============================================================================
 # libsystemd0 / libudev1: CVE-2026-16742 (systemd-homed local privilege
 # escalation) and CVE-2026-15059 (local users can terminate arbitrary
 # processes). Debian tracker status: trixie <no-dsa> (minor); fix only in

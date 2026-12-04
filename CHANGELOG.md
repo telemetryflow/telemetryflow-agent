@@ -25,6 +25,29 @@ All notable changes to TelemetryFlow Agent will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.1/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Security
+
+- **Mitigated libyaml unbounded recursion-depth DoS** (CVE-2026-44842, severity
+  UNKNOWN / no published CVSS; Trivy image-scan alert #615). libyaml's YAML
+  parser placed no cap on collection nesting depth, so deeply-nested input could
+  exhaust the stack. Debian trixie still ships the vulnerable `libyaml-0-2`
+  0.2.5-2; the runtime image now pins **`libyaml-0-2=0.2.7-1` from Debian sid**,
+  which carries the upstream fix (commit `51843fe`, the configurable collection
+  recursion-depth cap first tagged `0.2.6-rc.1`). The pin's sole dependency is
+  `libc6` (≥ 2.17, satisfied by trixie's 2.41), so it drags in **0 side-effect
+  upgrades** — mirroring the existing `libssh2-1t64` sid pin. libyaml is linked
+  **only** by the bundled Fluent Bit binary; the Go agent is `CGO_ENABLED=0`
+  (fully static) and parses YAML with the pure-Go `yaml.v3`, so it never calls
+  the C library, and Fluent Bit parses only operator-supplied config — there is
+  no remote/ingest path to the parser. Trivy still flags the package against
+  trixie's advisory (`FixedVersion=None` there) until the fix reaches trixie via
+  point release, so CVE-2026-44842 is documented and suppressed in
+  `.trivyignore`. **Remove the sid pin and the suppression once trixie carries a
+  fixed libyaml** (likely backported as `0.2.5-2+deb13uN`, so this pin must be
+  reviewed by hand — it will not auto-fail the build the way the libssh2 pin
+  does).
 
 ## [1.3.7] - 2026-11-22
 

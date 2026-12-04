@@ -137,7 +137,11 @@ LABEL org.opencontainers.image.title="TelemetryFlow Agent" \
 # CVE-2026-15059/CVE-2026-16742, libp11-kit0 CVE-2026-18938 [32-bit only],
 # libcurl CVE-2026-8458) have no fixed version in trixie and cannot be
 # removed — evaluated and documented in .trivyignore.
-# TEMPORARY SID PIN — libssh2-1t64=1.11.1-6: carries the upstream fixes for
+# TEMPORARY SID PINS — two packages are pulled from Debian sid with explicit
+# version pins so nothing else is dragged in. Remove each once trixie ships
+# the corresponding fix via point release.
+#
+# libssh2-1t64=1.11.1-6: carries the upstream fixes for
 # CVE-2026-58050/58051/66032/66033/66034/66035, which Debian trixie has not
 # shipped yet (tracker: "no-dsa, can be fixed via point release"). Pulled from
 # sid with an explicit version pin so nothing else is dragged in (verified:
@@ -145,19 +149,31 @@ LABEL org.opencontainers.image.title="TelemetryFlow Agent" \
 # trixie). REMOVE this pin once trixie ships >= 1.11.1-6 via point release —
 # the explicit =1.11.1-6 will then match no candidate and fail the build
 # loudly, forcing cleanup.
+#
+# libyaml-0-2=0.2.7-1: carries the fix for CVE-2026-44842 (unbounded YAML
+# collection recursion depth -> stack exhaustion / DoS; upstream commit
+# 51843fe, the configurable depth cap first tagged 0.2.6-rc.1). Debian trixie
+# still ships the vulnerable 0.2.5-2 (tracker: trixie <vulnerable>; fixed in
+# sid 0.2.7-1 / forky 0.2.6-1). libyaml is linked ONLY by the bundled Fluent
+# Bit binary — the Go agent is CGO_ENABLED=0 and uses the pure-Go yaml.v3, so
+# it never touches the C library. Pulled from sid with an explicit version pin
+# (verified: sole dependency is libc6 >= 2.17, satisfied by trixie's 2.41 ->
+# 0 side-effect upgrades). REMOVE this pin once trixie carries a fixed libyaml;
+# note trixie will likely backport as 0.2.5-2+deb13uN rather than match
+# 0.2.7-1, so this pin must be reviewed by hand (it will NOT auto-fail the
+# build the way the libssh2 pin does).
 # WARNING: apt/dpkg/tar are NOT available in derived images at runtime.
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get dist-upgrade -y && \
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
     ca-certificates \
     curl \
-    libyaml-0-2 \
     libssl3t64 \
     libcurl4t64 \
     libsasl2-2 \
     libpq5 \
     && printf 'deb http://deb.debian.org/debian sid main\n' > /etc/apt/sources.list.d/sid.list \
     && apt-get update \
-    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libssh2-1t64=1.11.1-6 \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libssh2-1t64=1.11.1-6 libyaml-0-2=0.2.7-1 \
     && rm -f /etc/apt/sources.list.d/sid.list \
     && apt-mark manual libstdc++6 \
     && DEBIAN_FRONTEND=noninteractive apt-get purge -y --allow-remove-essential --auto-remove perl-base apt \
