@@ -1,7 +1,7 @@
 # TelemetryFlow Agent Troubleshooting Guide
 
 - **Version:** 1.3.7
-- **Last Updated:** November 2026
+- **Last Updated:** December 2026
 
 ---
 
@@ -587,7 +587,38 @@ curl http://localhost:8888/metrics
 
 ### Collect Diagnostic Information
 
-Before requesting help, collect:
+#### Recommended: generate a flare
+
+The fastest and safest way to gather everything needed for a support request or
+incident is a **flare** — one redacted archive with config, host/runtime state,
+buffer, logs, health, self-metrics and connectivity diagnostics. It redacts
+secrets by construction (the raw config is captured without resolving
+`@{store:key}`/`${VAR}` references, cert/key files are recorded as paths, and a
+fail-closed gate aborts if any secret-shaped value survives), so the bundle is
+safe to attach. See [COMMANDS.md](./COMMANDS.md#tfo-agent-flare) and
+[FLARE.md](./FLARE.md).
+
+```bash
+# Collect a redacted bundle into the current directory
+./tfo-agent flare
+
+# Works even when the agent won't start (degrades gracefully)
+./tfo-agent flare --config /etc/tfo-agent/tfo-agent.yaml
+
+# Tag it to the incident you are working and bound logs to the last 30m
+./tfo-agent flare --incident INC-4821 --since 30m
+
+# Scope it down, or add heavy opt-in sections
+./tfo-agent flare --include pprof --exclude logs -o /tmp/flare.zip
+```
+
+The command prints the archive path, size, sha256 and a `gate: PASS` line. If
+the redaction gate reports `FAIL`, no archive is written — rerun with
+`--log-level debug` and report the section it names.
+
+#### Manual collection (fallback)
+
+If a flare cannot be produced, collect the pieces by hand:
 
 ```bash
 # Agent version

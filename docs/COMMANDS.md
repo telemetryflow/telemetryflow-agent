@@ -1,7 +1,7 @@
 # TelemetryFlow Agent CLI Commands
 
 - **Version:** 1.3.7
-- **Last Updated:** November 2026
+- **Last Updated:** December 2026
 
 ---
 
@@ -272,6 +272,96 @@ tfo-agent rum-proxy --listen :8319 \
 
 Flags: `--listen` (default `:8319`), `--upstream` (default: agent config
 `backend_endpoint`), `--allow-origin` (required, repeatable; `*` allows any).
+
+---
+
+### tfo-agent flare
+
+Collect a single, **redacted** diagnostic bundle (configuration, host and
+runtime state, buffer/log/health/connectivity diagnostics and the agent's own
+self-metrics) into one archive for support and Incident Response Management
+(IRM). Full reference: [FLARE.md](./FLARE.md).
+
+Secrets never reach the bundle: the raw config is captured **without resolving**
+`@{store:key}`/`${VAR}` references, cert/key files are recorded as paths (never
+read), all text is scrubbed, and a **fail-closed scan gate** aborts the flare
+(writing no archive) if any secret-shaped value survives redaction. The archive
+is written `0600` under a `0700` staging directory.
+
+A flare is useful precisely when the agent won't start, so it works whether the
+agent is **running** (scrapes the local health endpoint `/api/v1/health` and the
+Prometheus self-metrics endpoint `/metrics`) or **stopped** (config + disk + a
+verifying connectivity probe; never `InsecureSkipVerify`). If the config does
+not load, the flare degrades gracefully and the affected sections note it.
+
+```bash
+# Collect everything collectable; write a redacted zip to the current directory
+./build/tfo-agent flare
+
+# Tag the flare to an incident for IRM correlation, bound logs to 30m
+./build/tfo-agent flare --incident INC-4821 --since 30m
+
+# Collect AND upload to the platform IRM intake (prompts for confirmation)
+./build/tfo-agent flare --incident INC-4821 --upload
+
+# Scope sections up/down and choose the output path
+./build/tfo-agent flare --include pprof --exclude logs -o /tmp/flare.zip
+
+# CI / automation: no prompts, no upload, machine-readable result
+./build/tfo-agent flare --json
+```
+
+**Options:**
+
+```bash
+-o, --output string      Archive path (default ./tfo-agent-flare-<host>-<ts>.zip)
+    --incident string    Incident/case id stamped into the flare (IRM correlation)
+    --since duration     Time window for time-bounded sections, e.g. logs (default 1h)
+    --include strings    Opt-in sections to add (repeatable; e.g. pprof)
+    --exclude strings    Sections to drop (repeatable; e.g. logs)
+    --upload             Upload the flare to the platform after building (asks first)
+    --upload-path string Override the platform IRM intake path (provisional contract)
+    --redact-level string Redaction level: strict or standard, never off (default strict)
+-y, --yes                Skip confirmation prompts (automation)
+    --json               Print the result as JSON (implies --yes)
+--config string          Path to configuration file (optional for flare)
+-h, --help               Help for flare command
+```
+
+**Sections** (each recorded in `manifest.json` with its source, size, redaction
+count and any collection error): `metadata`, `config`, `host`, `buffer`,
+`logs`, `health`, `selfstat` (self-metrics), `connectivity`, and the opt-in
+`pprof`. A failed section is noted in the manifest and does not abort its
+siblings.
+
+**Output (default):**
+
+```
+Flare written: ./tfo-agent-flare-server-01-20261205T101500Z.zip  (48213 bytes)
+  sha256:      3f1c…e9a2
+  files:       11  (redactions: 7, section errors: 0)
+  gate:        PASS (0 findings)
+```
+
+**Output (`--json`):**
+
+```json
+{
+  "path": "./tfo-agent-flare-server-01-20261205T101500Z.zip",
+  "bytes": 48213,
+  "sha256": "3f1c…e9a2",
+  "gate_passed": true,
+  "files": 11,
+  "redactions": 7,
+  "section_errs": 0
+}
+```
+
+> **Upload contract is provisional.** `--upload` posts the flare to the platform
+> IRM intake reusing the agent's ingestion-key auth
+> (`X-TelemetryFlow-Key-ID` / `X-TelemetryFlow-Key-Secret`); the intake endpoint
+> path is not yet final. Use `--upload-path` to override it, or omit `--upload`
+> and attach the archive to a support request manually.
 
 ---
 
