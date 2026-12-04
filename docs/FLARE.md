@@ -436,8 +436,13 @@ branches. (Platform CI enforces the gate; see [[tfo-agent-coverage]] context.)
 1. **Archive format** — `zip` (chosen for portability) vs `tar.gz` (smaller,
    native to Linux tooling). Proposal: `zip`.
 2. **Default size cap** — 50 MB proposed; confirm against real edge limits.
-3. **Upload endpoint** — needs a platform-side IRM intake contract (auth, size
-   limit, reference-id shape). Blocks Phase 3; Phases 1–2 do not depend on it.
+3. **Upload endpoint** — a **proposed** platform-side IRM intake contract now
+   exists: `POST /api/v2/irm/flares`, ingestion-key authenticated, multipart
+   (`flare` + `sha256`/`hostname`/`incident`), `data.reference_id` response. See
+   the platform repo `docs/api-reference/irm-flare-ingest.md`. It matches the
+   path and fields the agent already sends; `--upload` stays marked provisional
+   until the backend implements that controller/table and the contract is
+   ratified.
 4. **Crash-loop auto-flare** (Phase 5) — valuable for IRM, but must be rate-
    limited and disk-bounded so a crash loop can't fill the disk with flares.
 5. **k8s UX** — `kubectl exec <pod> -- tfo-agent flare` then `kubectl cp`, or a
