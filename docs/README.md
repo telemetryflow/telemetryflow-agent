@@ -82,7 +82,7 @@ This alignment ensures:
 | [SYSTEM-INFO.md](SYSTEM-INFO.md)           | System information collection capabilities (130+ metrics) |
 | [DEVELOPMENT.md](DEVELOPMENT.md)           | Development guide, coding standards, and testing          |
 | [TROUBLESHOOTING.md](TROUBLESHOOTING.md)   | Troubleshooting guide and common issues                   |
-| [FLARE.md](FLARE.md)                       | Diagnostic bundle (`tfo-agent flare`) for diagnosis & IRM — _proposed design/plan_ |
+| [FLARE.md](FLARE.md)                       | Diagnostic bundle (`tfo-agent flare`) for diagnosis & IRM — design & reference |
 | [GITHUB-WORKFLOWS.md](GITHUB-WORKFLOWS.md) | CI/CD workflows documentation                             |
 
 ### Kubernetes & Prometheus Documentation

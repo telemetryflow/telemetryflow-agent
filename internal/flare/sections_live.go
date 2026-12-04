@@ -1,0 +1,281 @@
+// Flare sections: live scrapes of the running agent (health, self-metrics,
+// optional pprof) and endpoint connectivity probes.
+//
+// TelemetryFlow Agent - AI-Powered Observability & Incident Response Management (IRM) Platform
+// Copyright (c) 2024-2026 Telemetri Data Indonesia. All rights reserved.
+package flare
+
+import (
+	"context"
+	"crypto/tls"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const (
+	defaultAgentAPIPort   = 8889
+	defaultPromPort       = 8888
+	defaultPromPath       = "/metrics"
+	maxScrapeBodyBytes    = 4 << 20 // 4 MiB
+	connectDialTimeout    = 5 * time.Second
+	defaultHealthEndpoint = "/api/v1/health"
+)
+
+// httpResult records the outcome of one local scrape.
+type httpResult struct {
+	URL        string `json:"url"`
+	StatusCode int    `json:"status_code,omitempty"`
+	DurationMs int64  `json:"duration_ms"`
+	BodyBytes  int    `json:"body_bytes,omitempty"`
+	Error      string `json:"error,omitempty"`
+}
+
+// collectHealth scrapes the agent's HTTP health endpoint.
+func (b *Builder) collectHealth(ctx context.Context, w *sectionWriter) error {
+	if b.cfg == nil || !b.cfg.AgentAPI.Enabled {
+		w.Note("agent HTTP API disabled (agent_api.enabled=false); no health endpoint to scrape")
+		return nil
+	}
+	port := b.cfg.AgentAPI.Port
+	if port == 0 {
+		port = defaultAgentAPIPort
+	}
+	u := b.localURL(port, defaultHealthEndpoint)
+	body, res := b.scrape(ctx, u)
+	meta, _ := json.MarshalIndent(res, "", "  ")
+	if err := w.File("healthz.meta.json", KindJSON, u, meta); err != nil {
+		return err
+	}
+	if len(body) > 0 {
+		return w.File("healthz.body.json", KindJSON, u, body)
+	}
+	if res.Error != "" {
+		w.Note("health scrape failed: %s", res.Error)
+	}
+	return nil
+}
+
+// collectSelfMetrics scrapes the agent's own Prometheus /metrics endpoint.
+func (b *Builder) collectSelfMetrics(ctx context.Context, w *sectionWriter) error {
+	if b.cfg == nil || !b.cfg.PrometheusServer.Enabled {
+		w.Note("prometheus self-metrics server disabled (prometheus_server.enabled=false)")
+		return nil
+	}
+	port := b.cfg.PrometheusServer.Port
+	if port == 0 {
+		port = defaultPromPort
+	}
+	path := b.cfg.PrometheusServer.Path
+	if strings.TrimSpace(path) == "" {
+		path = defaultPromPath
+	}
+	u := b.localURL(port, path)
+	body, res := b.scrape(ctx, u)
+	if res.Error != "" {
+		w.Note("self-metrics scrape failed: %s", res.Error)
+		return nil
+	}
+	return w.File("self-metrics.prom", KindProm, u, body)
+}
+
+// collectConnectivity probes DNS + TCP + TLS reachability to the export targets.
+func (b *Builder) collectConnectivity(ctx context.Context, w *sectionWriter) error {
+	if b.cfg == nil {
+		w.Note("no config loaded; cannot determine endpoints to probe")
+		return nil
+	}
+	targets := uniqueNonEmpty(b.cfg.GetEffectiveEndpoint(), b.cfg.GetBackendEndpoint())
+	if len(targets) == 0 {
+		w.Note("no OTLP/backend endpoint configured")
+		return nil
+	}
+	probes := make([]connProbe, 0, len(targets))
+	for _, t := range targets {
+		probes = append(probes, b.probe(ctx, t))
+	}
+	buf, err := json.MarshalIndent(probes, "", "  ")
+	if err != nil {
+		return fmt.Errorf("marshal probes: %w", err)
+	}
+	return w.File("endpoint-probe.json", KindJSON, "net probe", buf)
+}
+
+// collectPprof is opt-in; it scrapes the agent's pprof endpoint if one exists.
+func (b *Builder) collectPprof(ctx context.Context, w *sectionWriter) error {
+	if b.cfg == nil || !b.cfg.AgentAPI.Enabled {
+		w.Note("pprof requested but agent HTTP API is disabled; no pprof endpoint available")
+		return nil
+	}
+	port := b.cfg.AgentAPI.Port
+	if port == 0 {
+		port = defaultAgentAPIPort
+	}
+	u := b.localURL(port, "/debug/pprof/goroutine?debug=1")
+	body, res := b.scrape(ctx, u)
+	if res.Error != "" || res.StatusCode != http.StatusOK {
+		w.Note("pprof endpoint not available (%s); enable net/http/pprof on the agent API to collect profiles", pprofWhy(res))
+		return nil
+	}
+	return w.File("goroutines.txt", KindText, u, body)
+}
+
+// connProbe is one endpoint reachability result.
+type connProbe struct {
+	Target     string   `json:"target"`
+	Host       string   `json:"host"`
+	Port       string   `json:"port"`
+	Scheme     string   `json:"scheme"`
+	DNSAddrs   []string `json:"dns_addrs,omitempty"`
+	DNSError   string   `json:"dns_error,omitempty"`
+	TCPConnect string   `json:"tcp_connect"`
+	TCPError   string   `json:"tcp_error,omitempty"`
+	TLS        string   `json:"tls,omitempty"`
+	TLSError   string   `json:"tls_error,omitempty"`
+	CertExpiry string   `json:"cert_expiry,omitempty"`
+}
+
+// probe runs DNS + TCP + (for https) a verifying TLS handshake against target.
+func (b *Builder) probe(ctx context.Context, target string) connProbe {
+	p := connProbe{Target: target, TCPConnect: "skipped"}
+	u, err := url.Parse(target)
+	if err != nil || u.Host == "" {
+		p.TCPError = fmt.Sprintf("unparseable endpoint: %v", err)
+		return p
+	}
+	p.Scheme = u.Scheme
+	host := u.Hostname()
+	port := u.Port()
+	if port == "" {
+		port = schemeDefaultPort(u.Scheme)
+	}
+	p.Host, p.Port = host, port
+
+	if addrs, derr := net.DefaultResolver.LookupHost(ctx, host); derr != nil {
+		p.DNSError = derr.Error()
+	} else {
+		p.DNSAddrs = addrs
+	}
+
+	addr := net.JoinHostPort(host, port)
+	d := net.Dialer{Timeout: connectDialTimeout}
+	conn, terr := d.DialContext(ctx, "tcp", addr)
+	if terr != nil {
+		p.TCPConnect = "failed"
+		p.TCPError = terr.Error()
+		return p
+	}
+	p.TCPConnect = "ok"
+	_ = conn.Close()
+
+	if u.Scheme == "https" {
+		b.tlsProbe(&p, host, addr)
+	}
+	return p
+}
+
+// tlsProbe performs a certificate-verifying TLS handshake and records the
+// outcome. Verification is NEVER disabled — a bad certificate is reported as an
+// error, which is exactly what a diagnostic wants to surface.
+func (b *Builder) tlsProbe(p *connProbe, host, addr string) {
+	dialer := &net.Dialer{Timeout: connectDialTimeout}
+	tlsCfg := &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}
+	tc, err := tls.DialWithDialer(dialer, "tcp", addr, tlsCfg)
+	if err != nil {
+		p.TLS = "failed"
+		p.TLSError = err.Error()
+		return
+	}
+	defer func() { _ = tc.Close() }()
+	p.TLS = "ok"
+	if certs := tc.ConnectionState().PeerCertificates; len(certs) > 0 {
+		p.CertExpiry = certs[0].NotAfter.UTC().Format(time.RFC3339)
+	}
+}
+
+// scrape performs a bounded GET and returns the (capped) body and a result.
+func (b *Builder) scrape(ctx context.Context, rawURL string) ([]byte, httpResult) {
+	res := httpResult{URL: rawURL}
+	start := time.Now()
+	defer func() { res.DurationMs = time.Since(start).Milliseconds() }()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		res.Error = err.Error()
+		return nil, res
+	}
+	// #nosec G107 -- rawURL is built from the operator's local agent config
+	// (loopback host + configured port); it is not user/network input.
+	resp, err := b.client.Do(req)
+	if err != nil {
+		res.Error = err.Error()
+		return nil, res
+	}
+	defer func() { _ = resp.Body.Close() }()
+	res.StatusCode = resp.StatusCode
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxScrapeBodyBytes))
+	if err != nil {
+		res.Error = err.Error()
+		return nil, res
+	}
+	res.BodyBytes = len(body)
+	return body, res
+}
+
+// localURL builds a loopback URL for a local agent endpoint.
+func (b *Builder) localURL(port int, pathAndQuery string) string {
+	p := pathAndQuery
+	q := ""
+	if before, after, ok := strings.Cut(pathAndQuery, "?"); ok {
+		p, q = before, after
+	}
+	u := url.URL{
+		Scheme:   "http",
+		Host:     net.JoinHostPort(b.opts.LocalHost, strconv.Itoa(port)),
+		Path:     p,
+		RawQuery: q,
+	}
+	return u.String()
+}
+
+func schemeDefaultPort(scheme string) string {
+	switch scheme {
+	case "https":
+		return "443"
+	case "http":
+		return "80"
+	default:
+		return "4317"
+	}
+}
+
+func uniqueNonEmpty(in ...string) []string {
+	seen := map[string]struct{}{}
+	var out []string
+	for _, s := range in {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			continue
+		}
+		if _, ok := seen[s]; ok {
+			continue
+		}
+		seen[s] = struct{}{}
+		out = append(out, s)
+	}
+	return out
+}
+
+func pprofWhy(res httpResult) string {
+	if res.Error != "" {
+		return res.Error
+	}
+	return "HTTP " + strconv.Itoa(res.StatusCode)
+}

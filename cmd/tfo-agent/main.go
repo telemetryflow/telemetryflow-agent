@@ -82,6 +82,7 @@ Usage:
 	rootCmd.AddCommand(configCmd())
 	rootCmd.AddCommand(deployCmd())
 	rootCmd.AddCommand(rumProxyCmd())
+	rootCmd.AddCommand(flareCmd())
 
 	// Global flags
 	rootCmd.PersistentFlags().StringVarP(&cfgFile, "config", "c", "", "config file path (default: searches for tfo-agent.yaml)")

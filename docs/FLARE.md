@@ -1,17 +1,16 @@
 # TelemetryFlow Agent Flare — Design & Plan
 
-- **Version:** 1.4.0 (proposed)
-- **Status:** 🟡 Proposed — design/plan, not yet implemented
+- **Version:** 1.4.0
+- **Status:** 🟢 Implemented (Phases 1, 2, 4) — `tfo-agent flare` is available. IRM upload (Phase 3) targets a provisional platform contract; crash-loop auto-flare (Phase 5) is not yet built.
 - **Last Updated:** December 2026
-- **Owner:** TFO-Agent maintainers
+- **Owner:** TFO-Agent Maintainers
 - **Related:** [TROUBLESHOOTING.md](TROUBLESHOOTING.md) · [CONFIGURATION.md](CONFIGURATION.md) · [COMMANDS.md](COMMANDS.md) · [ARCHITECTURE.md](ARCHITECTURE.md) · [SUPERVISOR.md](SUPERVISOR.md)
 
-> **This document is a plan.** It describes a feature (`tfo-agent flare`) that
-> does **not exist yet**. It is written to be reviewed and agreed on *before*
-> any code is written. Nothing here ships until the phases in
-> [§9 Implementation Plan](#9-implementation-plan) are built and reviewed.
-> When the feature lands, this file becomes its reference doc (status flips to
-> _Available_).
+> **Status update.** This feature is now implemented in `internal/flare` and the
+> `tfo-agent flare` command (Phases 1, 2 and 4). The IRM upload path (§7 and §9
+> Phase 3) targets a **provisional** platform intake contract (see §12) and the
+> crash-loop auto-flare (§9 Phase 5) is not yet built. The design below remains
+> the reference for the feature.
 
 ---
 

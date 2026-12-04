@@ -27,8 +27,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`tfo-agent flare` — redacted diagnostic bundle for diagnosis & IRM.** A new
+  command collects a single archive (config, host/runtime, buffer, health,
+  self-metrics, connectivity, opt-in pprof) for support and incident response.
+  Secret-safe by construction: the raw config is captured **without resolving
+  `@{store:key}`/`${VAR}` references**, all text is scrubbed (platform keys, URI
+  credentials, PEM private keys, JWT/bearer tokens, cloud access keys) and a
+  **fail-closed scan gate** aborts the flare (writing no archive) if any
+  secret-shaped value survives. Works whether the agent is running (scrapes the
+  local health and Prometheus self-metrics endpoints) or stopped (reading config
+  and disk, plus a fresh connectivity probe). Optional, consent-gated `--upload` posts the
+  flare to the platform IRM intake, reusing the agent's ingestion-key auth. New
+  `internal/flare` package + `cmd/tfo-agent flare`; gosec/staticcheck clean, 81%
+  unit coverage including redaction golden/fuzz tests. Design: [docs/FLARE.md](docs/FLARE.md).
+
 ### Security
 
+- **Bumped the Go toolchain directive `go1.26.3` → `go1.26.11`** (aligning with
+  the operator baseline), clearing the Go standard-library advisories that
+  `govulncheck ./...` previously reported — the module now reports *No
+  vulnerabilities found*. These were patch-level stdlib issues (fixed in
+  go1.26.6+), module-wide and not specific to the agent code.
 - **Mitigated libyaml unbounded recursion-depth DoS** (CVE-2026-44842, severity
   UNKNOWN / no published CVSS; Trivy image-scan alert #615). libyaml's YAML
   parser placed no cap on collection nesting depth, so deeply-nested input could
