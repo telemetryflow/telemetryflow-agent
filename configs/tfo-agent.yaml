@@ -35,7 +35,7 @@ telemetryflow:
   protocol: "${TELEMETRYFLOW_PROTOCOL:-http}"
 
   tls:
-    enabled: false
+    enabled: true
     skip_verify: true
     # ca_file: /path/to/ca.crt
 

@@ -55,14 +55,14 @@ telemetryflow:
   # REST API calls. When empty, falls back to endpoint above.
   backend_endpoint: "${TELEMETRYFLOW_BACKEND_ENDPOINT:-http://localhost:3000/api/v2}"
   # Protocol: grpc (OTLP native) or http (REST + OTLP/HTTP)
-  protocol: "${TELEMETRYFLOW_PROTOCOL:-grpc}"
+  protocol: "${TELEMETRYFLOW_PROTOCOL:-http}"
   # TLS settings for backend connection
   tls:
     enabled: true
     # skip_verify disables certificate verification (INSECURE — dev/staging only).
     # Correct key is skip_verify (NOT insecure_skip_verify).
     # Can also be set via env: TELEMETRYFLOW_TLS_SKIP_VERIFY=true
-    skip_verify: false
+    skip_verify: true
     # cert_file: /path/to/client.crt
     # key_file: /path/to/client.key
     # ca_file: /path/to/ca.crt
