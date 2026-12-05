@@ -20,12 +20,13 @@ import (
 )
 
 const (
-	defaultAgentAPIPort   = 8889
-	defaultPromPort       = 8888
-	defaultPromPath       = "/metrics"
-	maxScrapeBodyBytes    = 4 << 20 // 4 MiB
-	connectDialTimeout    = 5 * time.Second
-	defaultHealthEndpoint = "/api/v1/health"
+	defaultAgentAPIPort       = 8889
+	defaultPromPort           = 8888
+	defaultPromPath           = "/metrics"
+	maxScrapeBodyBytes        = 4 << 20 // 4 MiB
+	connectDialTimeout        = 5 * time.Second
+	defaultHealthEndpoint     = "/api/v1/health"
+	defaultCollectorsEndpoint = "/api/v1/collectors"
 )
 
 // httpResult records the outcome of one local scrape.
@@ -37,7 +38,21 @@ type httpResult struct {
 	Error      string `json:"error,omitempty"`
 }
 
-// collectHealth scrapes the agent's HTTP health endpoint.
+// statusSummary is a normalized, machine-readable view of the health scrape:
+// always written (even on failure) so an operator can see at a glance whether
+// the agent API answered. The parsed health body, when valid JSON, is merged in
+// under "health".
+type statusSummary struct {
+	ScrapedAt  string `json:"scraped_at"`
+	Endpoint   string `json:"endpoint"`
+	Reachable  bool   `json:"reachable"`
+	StatusCode int    `json:"status_code,omitempty"`
+	Error      string `json:"error,omitempty"`
+	Health     any    `json:"health,omitempty"`
+}
+
+// collectHealth scrapes the agent's HTTP health endpoint and writes both the
+// raw scrape (meta + body) and a normalized status.json.
 func (b *Builder) collectHealth(ctx context.Context, w *sectionWriter) error {
 	if b.cfg == nil || !b.cfg.AgentAPI.Enabled {
 		w.Note("agent HTTP API disabled (agent_api.enabled=false); no health endpoint to scrape")
@@ -53,17 +68,42 @@ func (b *Builder) collectHealth(ctx context.Context, w *sectionWriter) error {
 	if err := w.File("healthz.meta.json", KindJSON, u, meta); err != nil {
 		return err
 	}
+
+	summary := statusSummary{
+		ScrapedAt:  b.opts.Now().UTC().Format(time.RFC3339),
+		Endpoint:   u,
+		Reachable:  res.Error == "" && res.StatusCode == http.StatusOK,
+		StatusCode: res.StatusCode,
+		Error:      res.Error,
+	}
 	if len(body) > 0 {
-		return w.File("healthz.body.json", KindJSON, u, body)
+		if err := w.File("healthz.body.json", KindJSON, u, body); err != nil {
+			return err
+		}
+		var parsed any
+		if json.Unmarshal(body, &parsed) == nil {
+			summary.Health = parsed
+		}
 	}
 	if res.Error != "" {
 		w.Note("health scrape failed: %s", res.Error)
 	}
-	return nil
+	w.Note("richer lifecycle fields (uptime, last reload, SIGHUP time) are not exposed by the agent API yet")
+
+	statusBuf, err := json.MarshalIndent(summary, "", "  ")
+	if err != nil {
+		return fmt.Errorf("marshal status summary: %w", err)
+	}
+	return w.File("status.json", KindJSON, u, statusBuf)
 }
 
-// collectSelfMetrics scrapes the agent's own Prometheus /metrics endpoint.
+// collectSelfMetrics scrapes the agent's own Prometheus /metrics endpoint and,
+// independently, the authenticated /api/v1/collectors endpoint for per-collector
+// state. The two sources are gated separately: the prom endpoint depends on the
+// Prometheus server being enabled, collector state only on the agent HTTP API.
 func (b *Builder) collectSelfMetrics(ctx context.Context, w *sectionWriter) error {
+	b.collectCollectorStates(ctx, w)
+
 	if b.cfg == nil || !b.cfg.PrometheusServer.Enabled {
 		w.Note("prometheus self-metrics server disabled (prometheus_server.enabled=false)")
 		return nil
@@ -83,6 +123,39 @@ func (b *Builder) collectSelfMetrics(ctx context.Context, w *sectionWriter) erro
 		return nil
 	}
 	return w.File("self-metrics.prom", KindProm, u, body)
+}
+
+// collectCollectorStates scrapes the authenticated /api/v1/collectors endpoint
+// and writes collectors.json. Failures are recorded as notes, never as a fatal
+// section error — the agent may be running without supervisor mode (503) or the
+// API may be disabled. The API key id, when configured, is sent so the request
+// passes auth; the key is never written to the bundle.
+func (b *Builder) collectCollectorStates(ctx context.Context, w *sectionWriter) {
+	if b.cfg == nil || !b.cfg.AgentAPI.Enabled {
+		w.Note("agent HTTP API disabled; cannot collect per-collector state")
+		return
+	}
+	port := b.cfg.AgentAPI.Port
+	if port == 0 {
+		port = defaultAgentAPIPort
+	}
+	u := b.localURL(port, defaultCollectorsEndpoint)
+	hdr := map[string]string{}
+	if key := strings.TrimSpace(b.cfg.AgentAPI.APIKey); key != "" {
+		hdr[keyIDHeaderName] = key
+	}
+	body, res := b.scrapeHdr(ctx, u, hdr)
+	if res.Error != "" {
+		w.Note("collector-state scrape failed: %s", res.Error)
+		return
+	}
+	if res.StatusCode != http.StatusOK {
+		w.Note("collector-state endpoint returned HTTP %d (supervisor mode or auth may be required)", res.StatusCode)
+		return
+	}
+	if err := w.File("collectors.json", KindJSON, u, body); err != nil {
+		w.Note("write collectors.json failed: %s", err.Error())
+	}
 }
 
 // collectConnectivity probes DNS + TCP + TLS reachability to the export targets.
@@ -201,6 +274,12 @@ func (b *Builder) tlsProbe(p *connProbe, host, addr string) {
 
 // scrape performs a bounded GET and returns the (capped) body and a result.
 func (b *Builder) scrape(ctx context.Context, rawURL string) ([]byte, httpResult) {
+	return b.scrapeHdr(ctx, rawURL, nil)
+}
+
+// scrapeHdr is scrape with optional request headers (e.g. the agent API key id
+// for authenticated endpoints). Header values are never written to the bundle.
+func (b *Builder) scrapeHdr(ctx context.Context, rawURL string, headers map[string]string) ([]byte, httpResult) {
 	res := httpResult{URL: rawURL}
 	start := time.Now()
 	defer func() { res.DurationMs = time.Since(start).Milliseconds() }()
@@ -209,6 +288,9 @@ func (b *Builder) scrape(ctx context.Context, rawURL string) ([]byte, httpResult
 	if err != nil {
 		res.Error = err.Error()
 		return nil, res
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
 	}
 	// #nosec G107 -- rawURL is built from the operator's local agent config
 	// (loopback host + configured port); it is not user/network input.

@@ -1,16 +1,26 @@
 # TelemetryFlow Agent Flare — Design & Plan
 
 - **Version:** 1.4.0
-- **Status:** 🟢 Implemented (Phases 1, 2, 4) — `tfo-agent flare` is available. IRM upload (Phase 3) targets a provisional platform contract; crash-loop auto-flare (Phase 5) is not yet built.
+- **Status:** 🟢 Phase 1 complete · 🟡 Phases 2 & 4 partial · 🟡 Phase 3 provisional · 🔴 Phase 5 not started. `tfo-agent flare` is available and secret-safe; see §9 for the exact per-phase state.
 - **Last Updated:** December 2026
 - **Owner:** TFO-Agent Maintainers
 - **Related:** [TROUBLESHOOTING.md](TROUBLESHOOTING.md) · [CONFIGURATION.md](CONFIGURATION.md) · [COMMANDS.md](COMMANDS.md) · [ARCHITECTURE.md](ARCHITECTURE.md) · [SUPERVISOR.md](SUPERVISOR.md)
 
-> **Status update.** This feature is now implemented in `internal/flare` and the
-> `tfo-agent flare` command (Phases 1, 2 and 4). The IRM upload path (§7 and §9
-> Phase 3) targets a **provisional** platform intake contract (see §12) and the
-> crash-loop auto-flare (§9 Phase 5) is not yet built. The design below remains
-> the reference for the feature.
+> **Status update (accurate as of this revision).** `internal/flare` and the
+> `tfo-agent flare` command are implemented and the redaction/fail-closed gate is
+> in force. What is **done**: the full Phase 1 MVP; and from Phase 2, the live
+> `health` scrape (with a normalized `status.json`), the `selfstat`
+> self-metrics scrape, per-collector state (`collectors.json`, authenticated),
+> the `connectivity` probe, a secret-free `integrations/inventory.json`, and the
+> flare's own run log (`metadata/flare.log`). What is **not yet built**:
+> `heartbeat.json` and `exporters.json`, `runtime/memstats.json`, and live
+> heap/CPU `pprof` (only an opt-in goroutine scrape exists, and only if a pprof
+> handler is mounted) — all of these need a small authenticated agent
+> **diagnostics endpoint** that does not exist yet (tracked below as **Phase 6**).
+> The IRM upload path (§7, §9 Phase 3) is wired but targets a **provisional**
+> platform intake contract (§12); crash-loop auto-flare and flare self-counters
+> (§9 Phase 5) are not started. The design below remains the reference; the
+> bundle layout in §4 marks each file ✅ implemented or ⏳ planned.
 
 ---
 
@@ -57,8 +67,9 @@ and cloud credentials. The agent already invested in *not* logging key material
 - **Works running or stopped.** Useful whether the agent is live (rich runtime
   state) or crash-looping (config + last logs + host info from disk).
 - **Grounded in real internals.** Pulls from the packages that already exist:
-  `config`, `selfstat`, `buffer`, `secret`, `exporter`, `version`, the health
-  (`:13133`) and self-metrics (`:8888`) endpoints.
+  `config`, `selfstat`, `buffer`, `secret`, `exporter`, `version`, the agent HTTP
+  API (`/api/v1/health`, `/api/v1/collectors` — default `:8889`) and the
+  self-metrics (`:8888`) endpoint.
 - **IRM-aware.** Optional `--incident <id>` tagging and authenticated upload to
   the platform, reusing the agent's existing ingestion credentials.
 - **Deterministic & bounded.** Stable layout, capped total/section size, safe
@@ -136,38 +147,44 @@ item is one entry in a `manifest.json` describing what was collected, its source
 whether it was redacted, and any collection error (a failed section degrades
 gracefully — it is noted in the manifest, it does not abort the flare).
 
+Legend: ✅ implemented · ⏳ planned (needs the Phase 6 diagnostics endpoint or is
+not yet built).
+
 ```
 tfo-agent-flare-web01-20261205T120000Z.zip
-├── manifest.json                 # index: sections, sources, sizes, redactions, errors
+├── manifest.json                 # ✅ index: sections, sources, sizes, redactions, errors
 ├── metadata/
-│   ├── version.json              # internal/version: version, gitCommit, buildTime, go, os/arch
-│   ├── incident.txt              # --incident value (if any)
-│   └── flare.log                 # the flare run's own log (what it did)
+│   ├── version.json              # ✅ internal/version: version, gitCommit, buildTime, go, os/arch
+│   ├── incident.txt              # ✅ --incident value (if any)
+│   └── flare.log                 # ✅ the flare run's own log (per-section outcomes)
 ├── config/
-│   ├── config.redacted.yaml      # RAW on-disk config, secrets masked (NOT resolved)
-│   ├── effective-summary.txt     # config show output (already secret-free)
-│   └── sources.txt               # which files/paths/env the loader used
+│   ├── config.redacted.yaml      # ✅ RAW on-disk config, secrets masked (NOT resolved)
+│   ├── effective-summary.txt     # ✅ config show output (already secret-free)
+│   └── sources.txt               # ✅ which files/paths/env the loader used
 ├── health/
-│   ├── healthz.json              # GET :13133/  (liveness/readiness snapshot)
-│   └── status.json               # agent lifecycle: uptime, reload count, last SIGHUP
+│   ├── healthz.meta.json         # ✅ GET <agent_api>/api/v1/health — scrape result (status, timing)
+│   ├── healthz.body.json         # ✅ raw health response body
+│   └── status.json               # ✅ normalized: scraped_at, reachable, status_code + merged body.
+│                                  #    ⏳ true lifecycle (uptime, reload count, last SIGHUP) awaits Phase 6
 ├── selfstat/
-│   ├── self-metrics.prom         # GET :8888/metrics (agent's own Prometheus metrics)
-│   ├── collectors.json           # selfstat.ForCollector: per-collector counts/errors/latency
-│   └── exporters.json            # selfstat.ForExporter: export success/fail, retry, latency
+│   ├── self-metrics.prom         # ✅ GET :8888/metrics (agent's own Prometheus metrics)
+│   ├── collectors.json           # ✅ GET <agent_api>/api/v1/collectors (authenticated) — per-collector state
+│   └── exporters.json            # ⏳ per-exporter success/fail/retry/latency — needs Phase 6
 ├── buffer/
-│   └── buffer-state.json         # disk buffer: path, max_size_mb, used, oldest/newest item age
+│   └── buffer-state.json         # ✅ disk buffer: path, max_size_mb, used, oldest/newest item age
 ├── connectivity/
-│   ├── endpoint-probe.json       # DNS + TCP + TLS handshake to the OTLP/backend endpoint
-│   └── heartbeat.json            # last heartbeat result, consecutive failures
+│   ├── endpoint-probe.json       # ✅ DNS + TCP + TLS handshake to the OTLP/backend endpoint
+│   └── heartbeat.json            # ⏳ last heartbeat result, consecutive failures — needs Phase 6
 ├── integrations/
-│   └── inventory.json            # enabled collectors/integrations (names + enabled flags only)
-├── runtime/                      # live agent only
-│   ├── goroutines.txt            # goroutine dump (opt-in via --include)
-│   ├── memstats.json             # runtime.MemStats
-│   └── pprof/                    # heap/cpu profiles (opt-in via --include pprof)
+│   └── inventory.json            # ✅ enabled collectors/integrations (names + enabled flags only)
+├── pprof/                        # live agent, opt-in via --include pprof
+│   └── goroutines.txt            # ✅ goroutine scrape IF a pprof handler is mounted (usually absent today)
+├── runtime/                      # ⏳ live agent only — needs Phase 6
+│   ├── memstats.json             # ⏳ runtime.MemStats
+│   └── pprof/                    # ⏳ heap/cpu profiles (opt-in)
 └── host/
-    ├── system-info.json          # OS, kernel, cpu/mem, container/k8s hints (see SYSTEM-INFO.md)
-    └── env-allowlist.txt         # ONLY TFO_* non-secret env keys, values redacted
+    ├── system-info.json          # ✅ OS, kernel, cpu/mem, container/k8s hints (see SYSTEM-INFO.md)
+    └── env-allowlist.txt         # ✅ ONLY TFO_* non-secret env keys, values redacted
 ```
 
 ### Running vs. stopped
@@ -278,8 +295,9 @@ func NewBuilder(cfg *config.Config, opts ...Option) *Builder
 - **Redaction is a pipeline stage, not per-section.** Sections write through a
   `SectionWriter` that funnels all bytes through the redactor, so a new section
   cannot forget to redact.
-- **Live vs. disk sources.** Live sections hit the in-process agent or its
-  `:13133`/`:8888` endpoints; disk sections read config/buffer/logs directly.
+- **Live vs. disk sources.** Live sections hit the agent HTTP API (`:8889`) or
+  the self-metrics (`:8888`) endpoint; disk sections read config/buffer/logs
+  directly.
   A section declares which mode(s) it supports and is skipped (with a manifest
   note) when its source is unavailable.
 - **Archive.** `zip` by default (portable, streamable), `manifest.json` written
@@ -361,33 +379,50 @@ Phased so each step is independently shippable and reviewable. TDD throughout
 (write the redaction tests first — see [DEVELOPMENT.md](DEVELOPMENT.md) and the
 repo's 80 % coverage gate).
 
-### Phase 1 — MVP: local, offline-capable, secret-safe
+### Phase 1 — MVP: local, offline-capable, secret-safe ✅ **DONE**
 
 - `internal/flare` package: `Builder`, `Section`, registry, zip writer,
   `manifest.json`.
 - Sections: `config` (raw redacted + effective summary + sources), `version`,
-  `host/system-info`, `buffer-state`, `env-allowlist`.
+  `host/system-info`, `buffer-state`, `env-allowlist`, `integrations/inventory`
+  (secret-free collector/integration enumeration), `metadata/flare.log`.
 - **Full redaction pipeline + final scan gate + golden/fuzz tests.**
 - `tfo-agent flare` command with `--output`, `--since`, `--exclude`, `--yes`,
   `--json`. No network, no live-process dependency.
 
-### Phase 2 — Live agent state
+### Phase 2 — Live agent state 🟡 **PARTIAL**
 
-- Sections: `health`/`status` (`:13133`), `selfstat` self-metrics (`:8888` +
-  in-process `selfstat.AllMetrics()`), `connectivity` probe, `heartbeat`.
-- Running-vs-stopped detection and graceful degradation.
+- ✅ **Done:** `health` scrape (`GET /api/v1/health` on the agent API, default
+  `:8889`) with a normalized `status.json`; `selfstat` self-metrics (`GET :8888/metrics`);
+  per-collector state (`GET /api/v1/collectors`, authenticated with the agent
+  API key id); `connectivity` probe (DNS/TCP/TLS); running-vs-stopped graceful
+  degradation (unreachable → manifest note, never a fatal error).
+- ⏳ **Remaining (needs Phase 6):** `heartbeat.json` (last heartbeat result,
+  consecutive failures) and `exporters.json` (per-exporter success/fail/retry/
+  latency). The CLI collects these from the running agent, which does not expose
+  heartbeat or exporter selfstat over HTTP today. True lifecycle fields in
+  `status.json` (uptime, reload count, last SIGHUP) likewise await that endpoint;
+  for now `status.json` carries only what `/api/v1/health` returns.
 
-### Phase 3 — IRM: incident tagging + upload
+### Phase 3 — IRM: incident tagging + upload 🟡 **PROVISIONAL**
 
-- `--incident`, `--upload`; platform IRM upload endpoint client (reuse
-  `deploy`-style auth); confirmation/consent flow; reference-id return.
+- ✅ `--incident`, `--upload`, the multipart upload client (reuses `deploy`-style
+  `tfk_`/`tfs_` auth), confirmation/consent flow, and reference-id handling are
+  implemented in `internal/flare/upload.go`.
+- ⏳ The target intake contract (`POST /api/v2/irm/flares`) is **provisional**
+  (§12) until the platform ships the controller/table and the contract is
+  ratified.
 
-### Phase 4 — Deep runtime (opt-in)
+### Phase 4 — Deep runtime (opt-in) 🟡 **PARTIAL**
 
-- `--include goroutines|pprof|memstats`; heap/CPU profiles, goroutine dumps,
-  `runtime.MemStats`. Strictly opt-in and windowed.
+- ✅ `--include pprof` scrapes `/debug/pprof/goroutine` **if** a pprof handler is
+  mounted on the agent API; today none is, so it degrades to a manifest note.
+- ⏳ **Remaining (needs Phase 6):** heap/CPU profiles and `runtime/memstats.json`.
+  The out-of-process `flare` CLI cannot read in-process runtime state; it needs
+  the agent to mount `net/http/pprof` (or an equivalent diagnostics route) and to
+  expose `MemStats`.
 
-### Phase 5 — Polish
+### Phase 5 — Polish 🔴 **NOT STARTED**
 
 - Supervisor hook (optional: a flare auto-captured on crash-loop detection, see
   [SUPERVISOR.md](SUPERVISOR.md)).
@@ -396,6 +431,23 @@ repo's 80 % coverage gate).
 - Docs: flip this file to _Available_, add a `flare` section to
   [COMMANDS.md](COMMANDS.md) and a "generate a flare" step to
   [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
+
+### Phase 6 — Agent diagnostics endpoint 🔴 **NOT STARTED** (unblocks the Phase 2/4 remainder)
+
+The flare CLI runs **out-of-process** — it can only read what the running agent
+exposes over HTTP plus what is on disk. Every ⏳ item above (`heartbeat.json`,
+`exporters.json`, `status.json` lifecycle fields, `memstats.json`, live
+heap/CPU `pprof`) is blocked on the same missing capability: a small,
+authenticated agent diagnostics surface. Proposed scope:
+
+- Extend the agent HTTP API with a diagnostics route (e.g. `GET /api/v1/diagnostics`)
+  returning heartbeat state, per-exporter selfstat, lifecycle counters (uptime,
+  reload count, last SIGHUP), and `runtime.MemStats` as JSON — authenticated like
+  `/api/v1/collectors`.
+- Mount `net/http/pprof` on the agent API behind the same auth (opt-in) so
+  `--include pprof` can collect heap/CPU profiles.
+- Then light up the flare sections above against that route; each is additive and
+  degrades gracefully when the agent is too old to serve it.
 
 ---
 
@@ -407,7 +459,7 @@ repo's 80 % coverage gate).
 | Unit | Each `Section.Collect`, manifest shape, size caps, `--include/--exclude` | Table-driven `go test`, temp dirs/fakes |
 | Unit | CLI flag wiring, confirmation/consent, `--json` output | Cobra command tests |
 | Integration | Build a real flare from a sample config; open the zip; assert layout + redaction | `tests/integration` |
-| Integration | Running-agent sections against a fake `:13133`/`:8888` | httptest servers |
+| Integration | Running-agent sections against a fake agent API (`:8889`)/`:8888` | httptest servers |
 | Negative | Stopped agent, unreadable buffer, Vault store configured (must NOT be dereferenced) | Fault injection |
 
 Coverage target: the repo's 80 % floor, with redaction at effectively 100 % of
@@ -452,6 +504,9 @@ branches. (Platform CI enforces the gate; see [[tfo-agent-coverage]] context.)
 
 ## 13. Appendix — Example
 
+> Illustrative of the **target** end state (all phases complete). Today's output
+> omits the ⏳ lines in §4 (e.g. exporter counts, uptime) until Phase 6 lands.
+
 ```console
 $ tfo-agent flare --incident INC-4821 --since 30m
 TelemetryFlow Agent — Flare
@@ -461,7 +516,7 @@ Collecting diagnostic bundle (redaction: strict, window: 30m)…
   ✓ host/system-info
   ✓ selfstat          (12 collectors, 2 exporters)
   ✓ buffer-state      (used 4.2MB / 100MB, oldest 38s)
-  ✓ health/status     (:13133 ok, uptime 6h12m)
+  ✓ health/status     (/api/v1/health ok)
   ✓ connectivity      (DNS ok, TCP ok, TLS ok — 41ms)
   ⚠ runtime/pprof     (skipped — opt-in via --include pprof)
 Final secret-scan gate: PASS (0 findings)

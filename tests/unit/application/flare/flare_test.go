@@ -119,8 +119,10 @@ func TestBuildEndToEnd(t *testing.T) {
 		"config/config.redacted.yaml",
 		"config/effective-summary.txt",
 		"config/sources.txt",
+		"integrations/inventory.json",
 		"host/system-info.json",
 		"buffer/buffer-state.json",
+		"metadata/flare.log",
 	} {
 		if _, ok := files[want]; !ok {
 			t.Errorf("missing expected bundle file %q (have: %v)", want, keysOf(files))
@@ -158,6 +160,14 @@ func TestBuildEndToEnd(t *testing.T) {
 	// Buffer state reflects the one segment we wrote.
 	if !strings.Contains(string(files["buffer/buffer-state.json"]), `"file_count": 1`) {
 		t.Errorf("buffer-state.json unexpected: %s", files["buffer/buffer-state.json"])
+	}
+	// The run log records section outcomes.
+	if !strings.Contains(string(files["metadata/flare.log"]), "section \"config\" ok") {
+		t.Errorf("flare.log missing section outcome: %s", files["metadata/flare.log"])
+	}
+	// Inventory enumerates collectors without leaking credential-bearing fields.
+	if !strings.Contains(string(files["integrations/inventory.json"]), `"collectors"`) {
+		t.Errorf("inventory.json missing collectors: %s", files["integrations/inventory.json"])
 	}
 }
 

@@ -107,3 +107,7 @@ func (b *Builder) CollectLogsForTest(ctx context.Context, s *SectionWriterForTes
 func (b *Builder) CollectPprofForTest(ctx context.Context, s *SectionWriterForTest) error {
 	return b.collectPprof(ctx, s.sw)
 }
+
+func (b *Builder) CollectIntegrationsForTest(ctx context.Context, s *SectionWriterForTest) error {
+	return b.collectIntegrations(ctx, s.sw)
+}

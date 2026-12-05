@@ -93,6 +93,7 @@ type Builder struct {
 	rd     *Redactor
 	client *http.Client
 	logger *zap.Logger
+	runLog []string
 }
 
 // NewBuilder returns a Builder for cfg. cfg may be nil (offline/degraded flare);
@@ -160,8 +161,10 @@ func (b *Builder) Build(ctx context.Context, outPath string) (*Result, error) {
 	}
 	defer func() { _ = os.RemoveAll(staging) }()
 
+	b.logRun("flare build started (incident=%q redact=%s)", b.opts.Incident, b.opts.RedactLevel)
 	for _, s := range b.sections() {
 		if b.skip(s) {
+			b.logRun("section %q skipped", s.name)
 			continue
 		}
 		if err := b.runSection(ctx, staging, s, man); err != nil {
@@ -172,6 +175,12 @@ func (b *Builder) Build(ctx context.Context, outPath string) (*Result, error) {
 			return nil, fmt.Errorf("flare exceeded max size %d bytes (collected %d); narrow with --since or --exclude",
 				b.opts.MaxBytes, total)
 		}
+	}
+
+	// Write the run log BEFORE the gate so its own contents are redaction-scanned
+	// along with every other file.
+	if err := b.writeRunLog(staging, man); err != nil {
+		return nil, err
 	}
 
 	// Final fail-closed gate before anything is archived.
@@ -202,6 +211,7 @@ func (b *Builder) runSection(ctx context.Context, staging string, s section, man
 	sw, err := newSectionWriter(staging, s.name, b.rd, man)
 	if err != nil {
 		man.add(FileEntry{Path: s.name + "/", Source: "section", Error: err.Error()})
+		b.logRun("section %q writer error: %s", s.name, err.Error())
 		return nil
 	}
 	cerr := s.collect(ctx, sw)
@@ -213,6 +223,40 @@ func (b *Builder) runSection(ctx context.Context, staging string, s section, man
 			b.logger.Debug("flare section error", zap.String("section", s.name), zap.Error(cerr))
 		}
 		man.add(e)
+	}
+	switch {
+	case cerr != nil:
+		b.logRun("section %q error: %s", s.name, cerr.Error())
+	case len(notes) > 0:
+		b.logRun("section %q ok (%d note(s))", s.name, len(notes))
+	default:
+		b.logRun("section %q ok", s.name)
+	}
+	return nil
+}
+
+// logRun appends a timestamped line to the in-memory run log. The log is
+// flushed to metadata/flare.log by writeRunLog before the redaction gate runs.
+func (b *Builder) logRun(format string, args ...any) {
+	ts := b.opts.Now().UTC().Format(time.RFC3339)
+	b.runLog = append(b.runLog, ts+" "+fmt.Sprintf(format, args...))
+}
+
+// writeRunLog flushes the accumulated run log to metadata/flare.log. It is
+// written through a sectionWriter so it is redacted and gate-scanned like any
+// other collected file.
+func (b *Builder) writeRunLog(staging string, man *Manifest) error {
+	b.logRun("flare build finished; %d section(s) processed", len(b.sections()))
+	sw, err := newSectionWriter(staging, "metadata", b.rd, man)
+	if err != nil {
+		return fmt.Errorf("run-log writer: %w", err)
+	}
+	content := []byte(strings.Join(b.runLog, "\n") + "\n")
+	if err := sw.File("flare.log", KindText, "builder", content); err != nil {
+		return fmt.Errorf("write flare.log: %w", err)
+	}
+	for _, n := range sw.drainNotes() {
+		man.add(FileEntry{Path: "metadata/", Source: "section", Notes: []string{n}})
 	}
 	return nil
 }
@@ -260,6 +304,7 @@ func (b *Builder) sections() []section {
 	return []section{
 		{name: "metadata", collect: b.collectMetadata},
 		{name: "config", collect: b.collectConfig},
+		{name: "integrations", collect: b.collectIntegrations},
 		{name: "host", collect: b.collectHost},
 		{name: "buffer", collect: b.collectBuffer},
 		{name: "logs", collect: b.collectLogs},

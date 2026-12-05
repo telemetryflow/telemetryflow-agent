@@ -1,0 +1,208 @@
+// Tests for the inventory section, the authenticated collector-state scrape,
+// and the normalized status.json produced by the health section.
+//
+// TelemetryFlow Agent - AI-Powered Observability & Incident Response Management (IRM) Platform
+// Copyright (c) 2024-2026 Telemetri Data Indonesia. All rights reserved.
+package flare_test
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/telemetryflow/telemetryflow-agent/internal/config"
+	"github.com/telemetryflow/telemetryflow-agent/internal/flare"
+	"go.uber.org/zap"
+)
+
+func TestCollectIntegrations(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Collector.System.Enabled = true
+	cfg.Collector.Docker.Enabled = false
+	cfg.Integrations.Datadog.Enabled = true
+	cfg.Integrations.Custom = []config.CustomIntegration{{Name: "my-custom"}}
+
+	b := flare.NewBuilder(cfg, zap.NewNop())
+	sw, staging := newSW(t, b, "integrations")
+	if err := b.CollectIntegrationsForTest(context.Background(), sw); err != nil {
+		t.Fatalf("collectIntegrations: %v", err)
+	}
+
+	raw := readFileOrEmpty(t, staging, "integrations/inventory.json")
+	if raw == "" {
+		t.Fatal("expected inventory.json to be written")
+	}
+
+	var inv struct {
+		Collectors []struct {
+			Name    string `json:"name"`
+			Enabled bool   `json:"enabled"`
+		} `json:"collectors"`
+		Integrations []struct {
+			Name    string `json:"name"`
+			Enabled bool   `json:"enabled"`
+		} `json:"integrations"`
+		CustomIntegrations  int `json:"custom_integrations"`
+		EnabledCollectors   int `json:"enabled_collectors"`
+		EnabledIntegrations int `json:"enabled_integrations"`
+	}
+	if err := json.Unmarshal([]byte(raw), &inv); err != nil {
+		t.Fatalf("parse inventory.json: %v", err)
+	}
+
+	if !findEnabled(t, inv.Collectors, "system") {
+		t.Error("system collector should be reported enabled")
+	}
+	if findEnabled(t, inv.Collectors, "docker") {
+		t.Error("docker collector should be reported disabled")
+	}
+	if !findEnabled(t, inv.Integrations, "datadog") {
+		t.Error("datadog integration should be reported enabled")
+	}
+	if inv.CustomIntegrations != 1 {
+		t.Errorf("custom_integrations = %d, want 1", inv.CustomIntegrations)
+	}
+	if inv.EnabledCollectors < 1 {
+		t.Errorf("enabled_collectors = %d, want >=1", inv.EnabledCollectors)
+	}
+	if inv.EnabledIntegrations < 1 {
+		t.Errorf("enabled_integrations = %d, want >=1", inv.EnabledIntegrations)
+	}
+}
+
+func TestCollectIntegrations_NilConfigNotes(t *testing.T) {
+	b := flare.NewBuilder(nil, zap.NewNop())
+	sw, staging := newSW(t, b, "integrations")
+	if err := b.CollectIntegrationsForTest(context.Background(), sw); err != nil {
+		t.Fatalf("collectIntegrations: %v", err)
+	}
+	if body := readFileOrEmpty(t, staging, "integrations/inventory.json"); body != "" {
+		t.Errorf("expected no inventory.json with nil config, got %q", body)
+	}
+	if len(sw.Notes()) == 0 {
+		t.Error("expected a note explaining config is unavailable")
+	}
+}
+
+// TestCollectHealth_StatusSummary verifies the normalized status.json is written
+// and merges the parsed health body.
+func TestCollectHealth_StatusSummary(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":"ok","agent_running":"true"}`))
+	}))
+	defer ts.Close()
+	host, port := hostPort(t, ts.URL)
+
+	cfg := &config.Config{}
+	cfg.AgentAPI.Enabled = true
+	cfg.AgentAPI.Port = port
+	b := flare.NewBuilder(cfg, zap.NewNop(), flare.WithLocalHost(host), flare.WithHTTPClient(ts.Client()))
+
+	sw, staging := newSW(t, b, "health")
+	if err := b.CollectHealthForTest(context.Background(), sw); err != nil {
+		t.Fatalf("collectHealth: %v", err)
+	}
+	status := readFileOrEmpty(t, staging, "health/status.json")
+	if status == "" {
+		t.Fatal("expected status.json to be written")
+	}
+	if !containsAll(status, `"reachable": true`, `"status_code": 200`, `"status": "ok"`) {
+		t.Errorf("status.json unexpected: %s", status)
+	}
+}
+
+// TestCollectHealth_StatusUnreachable verifies status.json is written even when
+// the agent API cannot be reached, with reachable=false.
+func TestCollectHealth_StatusUnreachable(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.AgentAPI.Enabled = true
+	cfg.AgentAPI.Port = 1 // nothing listens on port 1
+	b := flare.NewBuilder(cfg, zap.NewNop())
+
+	sw, staging := newSW(t, b, "health")
+	if err := b.CollectHealthForTest(context.Background(), sw); err != nil {
+		t.Fatalf("collectHealth: %v", err)
+	}
+	status := readFileOrEmpty(t, staging, "health/status.json")
+	if !containsAll(status, `"reachable": false`) {
+		t.Errorf("status.json should mark unreachable: %s", status)
+	}
+}
+
+// TestCollectCollectorStates_Authed verifies the collector-state scrape sends
+// the configured API key id and captures the collectors payload.
+func TestCollectCollectorStates_Authed(t *testing.T) {
+	const keyID = "tfk_collectorstatekey"
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get(flare.KeyIDHeaderNameForTest) != keyID {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"collectors":[{"name":"system","state":"running"}],"count":1}`))
+	}))
+	defer ts.Close()
+	host, port := hostPort(t, ts.URL)
+
+	cfg := &config.Config{}
+	cfg.AgentAPI.Enabled = true
+	cfg.AgentAPI.Port = port
+	cfg.AgentAPI.APIKey = keyID
+	// PrometheusServer stays disabled; collector-state scrape is independent.
+	b := flare.NewBuilder(cfg, zap.NewNop(), flare.WithLocalHost(host), flare.WithHTTPClient(ts.Client()))
+
+	sw, staging := newSW(t, b, "selfstat")
+	if err := b.CollectSelfMetricsForTest(context.Background(), sw); err != nil {
+		t.Fatalf("collectSelfMetrics: %v", err)
+	}
+	out := readFileOrEmpty(t, staging, "selfstat/collectors.json")
+	if out == "" {
+		t.Fatal("expected collectors.json to be written")
+	}
+	if !containsAll(out, `"name":"system"`, `"state":"running"`) {
+		t.Errorf("collectors.json unexpected: %s", out)
+	}
+}
+
+// TestCollectCollectorStates_503NotFatal verifies a 503 (no supervisor mode) is
+// recorded as a note, not a hard error, and writes no collectors.json.
+func TestCollectCollectorStates_503NotFatal(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer ts.Close()
+	host, port := hostPort(t, ts.URL)
+
+	cfg := &config.Config{}
+	cfg.AgentAPI.Enabled = true
+	cfg.AgentAPI.Port = port
+	b := flare.NewBuilder(cfg, zap.NewNop(), flare.WithLocalHost(host), flare.WithHTTPClient(ts.Client()))
+
+	sw, staging := newSW(t, b, "selfstat")
+	if err := b.CollectSelfMetricsForTest(context.Background(), sw); err != nil {
+		t.Fatalf("collectSelfMetrics: %v", err)
+	}
+	if out := readFileOrEmpty(t, staging, "selfstat/collectors.json"); out != "" {
+		t.Errorf("expected no collectors.json on 503, got %q", out)
+	}
+	if len(sw.Notes()) == 0 {
+		t.Error("expected a note explaining the 503")
+	}
+}
+
+func findEnabled(t *testing.T, items []struct {
+	Name    string `json:"name"`
+	Enabled bool   `json:"enabled"`
+}, name string) bool {
+	t.Helper()
+	for _, it := range items {
+		if it.Name == name {
+			return it.Enabled
+		}
+	}
+	t.Fatalf("item %q not found in inventory", name)
+	return false
+}
