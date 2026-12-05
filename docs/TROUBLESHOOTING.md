@@ -313,8 +313,11 @@ exporter:
 # Monitor memory usage
 watch -n 5 'ps -o rss,vsz,pid,cmd -p $(pgrep tfo-agent)'
 
-# Use pprof if enabled
-curl http://localhost:8888/debug/pprof/heap > heap.prof
+# Use pprof if enabled. pprof is mounted on the AGENT API (default port 8889),
+# opt-in via `agent_api.enable_pprof: true`, and behind the API-key auth — pass
+# the configured key id. (`tfo-agent flare --include pprof` collects this for you.)
+curl -H "X-API-Key-ID: $TFO_API_KEY_ID" \
+  http://localhost:8889/debug/pprof/heap > heap.prof
 go tool pprof heap.prof
 ```
 
@@ -351,8 +354,11 @@ collector:
 **Check for busy loops:**
 
 ```bash
-# Profile CPU usage
-curl http://localhost:8888/debug/pprof/profile?seconds=30 > cpu.prof
+# Profile CPU usage (opt-in `agent_api.enable_pprof: true`, agent API port 8889,
+# authenticated). The live CPU profile blocks for the sampling window, so the
+# flare omits it by design — capture it directly here when needed.
+curl -H "X-API-Key-ID: $TFO_API_KEY_ID" \
+  "http://localhost:8889/debug/pprof/profile?seconds=30" > cpu.prof
 go tool pprof cpu.prof
 ```
 
