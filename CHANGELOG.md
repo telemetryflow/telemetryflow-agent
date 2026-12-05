@@ -7,10 +7,10 @@
 
   <h3>TelemetryFlow Agent (OTEL Agent)</h3>
 
-[![Version](https://img.shields.io/badge/Version-1.3.7-orange.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-1.3.8-orange.svg)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
 [![Go Version](https://img.shields.io/badge/Go-1.26+-00ADD8?logo=go)](https://golang.org/)
-[![OTEL SDK](https://img.shields.io/badge/OpenTelemetry_SDK-1.47.0-blueviolet)](https://opentelemetry.io/)
+[![OTEL SDK](https://img.shields.io/badge/OpenTelemetry_SDK-1.48.0-blueviolet)](https://opentelemetry.io/)
 [![Coverage](https://img.shields.io/badge/Coverage-91.3%25-green.svg)](CHANGELOG.md)
 [![OpenTelemetry](https://img.shields.io/badge/OTLP-100%25%20Compliant-success?logo=opentelemetry)](https://opentelemetry.io/)
 
@@ -27,6 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.8] - 2026-12-05
+
 ### Added
 
 - **`tfo-agent flare` — redacted diagnostic bundle for diagnosis & IRM.** A new
@@ -42,9 +44,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   flare to the platform IRM intake, reusing the agent's ingestion-key auth. New
   `internal/flare` package + `cmd/tfo-agent flare`; gosec/staticcheck clean, 81%
   unit coverage including redaction golden/fuzz tests. Design: [docs/FLARE.md](docs/FLARE.md).
+- **Startup banner on `tfo-agent flare`.** The command now prints the same
+  `version.Banner()` as `tfo-agent`/`tfo-agent start` at the top of its human
+  output (suppressed under `--json`, which stays a clean, parseable document).
+
+### Changed
+
+- Version bump **1.3.7 → 1.3.8**; `internal/version` `OTELSDKVersion`
+  `1.47.0 → 1.48.0`; helm `appVersion` `1.3.7 → 1.3.8` (chart `1.1.3 → 1.1.4`),
+  image tags, `.env.example`, all badges, and the `docs/` version/SDK headers
+  updated in lockstep.
 
 ### Security
 
+- **Upgraded the OpenTelemetry Go SDK `1.47.0 → 1.48.0`** across every
+  `go.opentelemetry.io/otel*` module — core/`sdk`/`trace`/`metric`/`log` and the
+  OTLP **trace**/**metric** exporters to `v1.48.0`, and the OTLP **log**
+  exporters (`otlploggrpc`/`otlploghttp`) `v0.23.0 → v0.24.0`. This clears
+  advisory
+  **[GHSA-g3pw-h497-xqr9](https://github.com/open-telemetry/opentelemetry-go/security/advisories/GHSA-g3pw-h497-xqr9)**:
+  the OTLP exporters (all of which this agent uses) could previously leak
+  credential material and raw endpoints into *diagnostic/error output* when a
+  header, endpoint, timeout, compression, sampler or resource-attribute
+  environment variable was malformed — `1.48.0` redacts those values. The one
+  upstream ⚠️ breaking change — an `http(s)://` scheme in
+  `OTEL_EXPORTER_OTLP_ENDPOINT` now takes precedence over
+  `OTEL_EXPORTER_OTLP_INSECURE` — does **not** affect this agent: it configures
+  insecure transport programmatically via `WithInsecure()` (which still wins over
+  env vars) and never reads the `*_INSECURE` env var. `go build/vet/test ./...`
+  green and `govulncheck ./...` remains **No vulnerabilities found**. `go mod
+  tidy` also pulled transitive bumps (gRPC `1.83.2 → 1.85.0`, `golang.org/x/*`,
+  and the new `go.opentelemetry.io/proto/slim/otlp`, which drops the
+  grpc/grpc-gateway dependencies from the HTTP log/metric exporters).
 - **Bumped the Go toolchain directive `go1.26.3` → `go1.26.11`** (aligning with
   the operator baseline), clearing the Go standard-library advisories that
   `govulncheck ./...` previously reported — the module now reports *No

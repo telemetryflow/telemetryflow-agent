@@ -483,7 +483,7 @@ spec:
     spec:
       containers:
         - name: tfo-agent
-          image: telemetryflow/telemetryflow-agent:1.3.7
+          image: telemetryflow/telemetryflow-agent:1.3.8
           volumeMounts:
             - name: hubble-tls
               mountPath: /etc/hubble
