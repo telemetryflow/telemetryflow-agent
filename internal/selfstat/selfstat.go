@@ -118,6 +118,19 @@ func (t *timingStatImpl) Get() int64 {
 	return avg
 }
 
+// peekAvg returns the current running average in nanoseconds WITHOUT clearing
+// the accumulator. It exists for Snapshot: an out-of-band reader (e.g. a
+// diagnostics endpoint) must not steal samples from the regular collector tick,
+// which is what the destructive Get would do.
+func (t *timingStatImpl) peekAvg() int64 {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.count == 0 {
+		return 0
+	}
+	return t.sum / t.count
+}
+
 // Name returns the metric name.
 func (t *timingStatImpl) Name() string { return t.name }
 
@@ -270,6 +283,55 @@ func AllMetrics() []plugin.Metric {
 			Labels:    t.Labels(),
 		})
 	}
+	return out
+}
+
+// StatSnapshot is a point-in-time, NON-destructive view of one registered stat
+// or timing. Kind is "counter" for a Stat and "timing_avg_ns" for a TimingStat
+// (Value is then the running average in nanoseconds).
+type StatSnapshot struct {
+	Name   string            `json:"name"`
+	Labels map[string]string `json:"labels,omitempty"`
+	Kind   string            `json:"kind"`
+	Value  int64             `json:"value"`
+}
+
+// Snapshot returns a non-destructive, deterministically-ordered view of every
+// registered Stat and TimingStat. Unlike AllMetrics, it does NOT clear
+// TimingStat accumulators, so it is safe to call out-of-band (for example from
+// a diagnostics endpoint) without perturbing the regular selfstat collector
+// tick that AllMetrics drives.
+func Snapshot() []StatSnapshot {
+	reg.mu.RLock()
+	out := make([]StatSnapshot, 0, len(reg.stats)+len(reg.timings))
+	for _, s := range reg.stats {
+		out = append(out, StatSnapshot{
+			Name:   s.Name(),
+			Labels: s.Labels(),
+			Kind:   "counter",
+			Value:  s.Get(),
+		})
+	}
+	for _, t := range reg.timings {
+		var avg int64
+		if impl, ok := t.(*timingStatImpl); ok {
+			avg = impl.peekAvg()
+		}
+		out = append(out, StatSnapshot{
+			Name:   t.Name(),
+			Labels: t.Labels(),
+			Kind:   "timing_avg_ns",
+			Value:  avg,
+		})
+	}
+	reg.mu.RUnlock()
+
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Name != out[j].Name {
+			return out[i].Name < out[j].Name
+		}
+		return labelsKey(out[i].Name, out[i].Labels) < labelsKey(out[j].Name, out[j].Labels)
+	})
 	return out
 }
 

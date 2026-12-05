@@ -193,6 +193,95 @@ func TestCollectCollectorStates_503NotFatal(t *testing.T) {
 	}
 }
 
+const diagnosticsBody = `{
+  "generated_at": "2026-12-05T12:00:00Z",
+  "process": {"running": true, "uptime_ms": 12345, "pid": 4242, "go_version": "go1.26.11", "num_goroutine": 37},
+  "memstats": {"alloc_bytes": 1048576, "sys_bytes": 8388608, "num_gc": 5},
+  "exporters": [{"name": "otlp", "stats": {"metrics_written": 100, "write_errors": 1}}]
+}`
+
+// diagnosticsServer serves /api/v1/diagnostics (requires the key id) so the
+// runtime and exporter flare sections can be exercised end to end.
+func diagnosticsServer(t *testing.T, keyID string) *httptest.Server {
+	t.Helper()
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if keyID != "" && r.Header.Get(flare.KeyIDHeaderNameForTest) != keyID {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(diagnosticsBody))
+	}))
+}
+
+// TestCollectRuntime writes runtime/memstats.json from the diagnostics endpoint.
+func TestCollectRuntime(t *testing.T) {
+	ts := diagnosticsServer(t, "")
+	defer ts.Close()
+	host, port := hostPort(t, ts.URL)
+
+	cfg := &config.Config{}
+	cfg.AgentAPI.Enabled = true
+	cfg.AgentAPI.Port = port
+	b := flare.NewBuilder(cfg, zap.NewNop(), flare.WithLocalHost(host), flare.WithHTTPClient(ts.Client()))
+
+	sw, staging := newSW(t, b, "runtime")
+	if err := b.CollectRuntimeForTest(context.Background(), sw); err != nil {
+		t.Fatalf("collectRuntime: %v", err)
+	}
+	out := readFileOrEmpty(t, staging, "runtime/memstats.json")
+	if out == "" {
+		t.Fatal("expected runtime/memstats.json")
+	}
+	if !containsAll(out, `"go_version": "go1.26.11"`, `"uptime_ms": 12345`, `"alloc_bytes": 1048576`) {
+		t.Errorf("memstats.json unexpected: %s", out)
+	}
+}
+
+// TestCollectRuntime_Unavailable records a note (no file) when the agent API is
+// disabled, and never a fatal error.
+func TestCollectRuntime_Unavailable(t *testing.T) {
+	cfg := &config.Config{} // AgentAPI disabled
+	b := flare.NewBuilder(cfg, zap.NewNop())
+	sw, staging := newSW(t, b, "runtime")
+	if err := b.CollectRuntimeForTest(context.Background(), sw); err != nil {
+		t.Fatalf("collectRuntime: %v", err)
+	}
+	if out := readFileOrEmpty(t, staging, "runtime/memstats.json"); out != "" {
+		t.Errorf("expected no memstats.json when API disabled, got %q", out)
+	}
+	if len(sw.Notes()) == 0 {
+		t.Error("expected a note explaining diagnostics are unavailable")
+	}
+}
+
+// TestCollectSelfMetrics_Exporters verifies the selfstat section captures
+// per-exporter stats from the authenticated diagnostics endpoint.
+func TestCollectSelfMetrics_Exporters(t *testing.T) {
+	const keyID = "tfk_diagkey"
+	ts := diagnosticsServer(t, keyID)
+	defer ts.Close()
+	host, port := hostPort(t, ts.URL)
+
+	cfg := &config.Config{}
+	cfg.AgentAPI.Enabled = true
+	cfg.AgentAPI.Port = port
+	cfg.AgentAPI.APIKey = keyID
+	b := flare.NewBuilder(cfg, zap.NewNop(), flare.WithLocalHost(host), flare.WithHTTPClient(ts.Client()))
+
+	sw, staging := newSW(t, b, "selfstat")
+	if err := b.CollectSelfMetricsForTest(context.Background(), sw); err != nil {
+		t.Fatalf("collectSelfMetrics: %v", err)
+	}
+	out := readFileOrEmpty(t, staging, "selfstat/exporters.json")
+	if out == "" {
+		t.Fatal("expected selfstat/exporters.json")
+	}
+	if !containsAll(out, `"name": "otlp"`, `"metrics_written": 100`) {
+		t.Errorf("exporters.json unexpected: %s", out)
+	}
+}
+
 func findEnabled(t *testing.T, items []struct {
 	Name    string `json:"name"`
 	Enabled bool   `json:"enabled"`

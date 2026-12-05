@@ -23,6 +23,7 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 
 	"github.com/telemetryflow/telemetryflow-agent/internal/api"
+	"github.com/telemetryflow/telemetryflow-agent/internal/selfstat"
 )
 
 // fakeAgent is an in-memory AgentProvider double.
@@ -50,6 +51,7 @@ func testHandler(s *api.Server) http.Handler {
 	mux.HandleFunc("GET /api/v1/health", s.HandleHealthExported)
 	mux.HandleFunc("GET /api/v1/collectors", s.HandleCollectorsExported)
 	mux.HandleFunc("POST /api/v1/reload", s.HandleReloadExported)
+	mux.HandleFunc("GET /api/v1/diagnostics", s.HandleDiagnosticsExported)
 	mux.HandleFunc("GET /api/v1/pods/{namespace}/{pod}/logs", s.HandlePodLogsExported)
 	return s.AuthMiddlewareExported(mux)
 }
@@ -165,6 +167,85 @@ func TestHandleReload(t *testing.T) {
 		}
 		if agent.reloadCalls != 1 {
 			t.Fatalf("want 1 reload call, got %d", agent.reloadCalls)
+		}
+	})
+}
+
+func TestHandleDiagnostics(t *testing.T) {
+	t.Run("without agent still returns memstats and process", func(t *testing.T) {
+		s := newTestServer(api.Config{}, nil)
+		rr := doReq(t, testHandler(s), http.MethodGet, "/api/v1/diagnostics", nil)
+		if rr.Code != http.StatusOK {
+			t.Fatalf("want 200, got %d body=%s", rr.Code, rr.Body.String())
+		}
+		var body api.DiagnosticsResponse
+		if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil {
+			t.Fatalf("unmarshal: %v body=%s", err, rr.Body.String())
+		}
+		if body.GeneratedAt == "" {
+			t.Error("generated_at must be set")
+		}
+		if body.Process.GoVersion == "" || body.Process.PID == 0 {
+			t.Errorf("process info incomplete: %+v", body.Process)
+		}
+		if body.MemStats.SysBytes == 0 {
+			t.Error("memstats should report non-zero sys bytes")
+		}
+		if body.Process.Running {
+			t.Error("process should not report running without an agent")
+		}
+	})
+
+	t.Run("with agent reports uptime and running", func(t *testing.T) {
+		agent := &fakeAgent{running: true, stats: api.AgentStats{Running: true, UptimeMs: 12345, Started: 1700000000}}
+		s := newTestServer(api.Config{}, agent)
+		rr := doReq(t, testHandler(s), http.MethodGet, "/api/v1/diagnostics", nil)
+		var body api.DiagnosticsResponse
+		if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		if !body.Process.Running || body.Process.UptimeMs != 12345 || body.Process.StartedUnix != 1700000000 {
+			t.Fatalf("process lifecycle wrong: %+v", body.Process)
+		}
+	})
+
+	t.Run("groups per-exporter selfstat", func(t *testing.T) {
+		selfstat.Reset()
+		t.Cleanup(selfstat.Reset)
+		es := selfstat.ForExporter("otlp")
+		es.MetricsWritten.Set(7)
+		es.WriteErrors.Set(2)
+
+		s := newTestServer(api.Config{}, &fakeAgent{})
+		rr := doReq(t, testHandler(s), http.MethodGet, "/api/v1/diagnostics", nil)
+		var body api.DiagnosticsResponse
+		if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		var found *api.ExporterSnapshot
+		for i := range body.Exporters {
+			if body.Exporters[i].Name == "otlp" {
+				found = &body.Exporters[i]
+			}
+		}
+		if found == nil {
+			t.Fatalf("otlp exporter missing from %+v", body.Exporters)
+		}
+		if found.Stats["metrics_written"] != 7 || found.Stats["write_errors"] != 2 {
+			t.Fatalf("exporter stats wrong: %+v", found.Stats)
+		}
+	})
+
+	t.Run("requires auth", func(t *testing.T) {
+		s := newTestServer(api.Config{APIKey: "secret"}, &fakeAgent{})
+		rr := doReq(t, testHandler(s), http.MethodGet, "/api/v1/diagnostics", nil)
+		if rr.Code != http.StatusUnauthorized {
+			t.Fatalf("want 401 without key, got %d", rr.Code)
+		}
+		rr = doReq(t, testHandler(s), http.MethodGet, "/api/v1/diagnostics",
+			map[string]string{"X-TelemetryFlow-Key-ID": "secret"})
+		if rr.Code != http.StatusOK {
+			t.Fatalf("want 200 with valid key, got %d", rr.Code)
 		}
 	})
 }

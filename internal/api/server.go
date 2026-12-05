@@ -82,6 +82,9 @@ func (s *Server) Start(ctx context.Context) error {
 	mux.HandleFunc("GET /api/v1/collectors", s.handleCollectors)
 	mux.HandleFunc("POST /api/v1/reload", s.handleReload)
 
+	// Runtime diagnostics (authenticated) — source for `tfo-agent flare`.
+	mux.HandleFunc("GET /api/v1/diagnostics", s.handleDiagnostics)
+
 	// Pod log streaming (SSE)
 	mux.HandleFunc("GET /api/v1/pods/{namespace}/{pod}/logs", s.handlePodLogs)
 

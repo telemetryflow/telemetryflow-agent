@@ -20,13 +20,14 @@ import (
 )
 
 const (
-	defaultAgentAPIPort       = 8889
-	defaultPromPort           = 8888
-	defaultPromPath           = "/metrics"
-	maxScrapeBodyBytes        = 4 << 20 // 4 MiB
-	connectDialTimeout        = 5 * time.Second
-	defaultHealthEndpoint     = "/api/v1/health"
-	defaultCollectorsEndpoint = "/api/v1/collectors"
+	defaultAgentAPIPort        = 8889
+	defaultPromPort            = 8888
+	defaultPromPath            = "/metrics"
+	maxScrapeBodyBytes         = 4 << 20 // 4 MiB
+	connectDialTimeout         = 5 * time.Second
+	defaultHealthEndpoint      = "/api/v1/health"
+	defaultCollectorsEndpoint  = "/api/v1/collectors"
+	defaultDiagnosticsEndpoint = "/api/v1/diagnostics"
 )
 
 // httpResult records the outcome of one local scrape.
@@ -156,6 +157,87 @@ func (b *Builder) collectCollectorStates(ctx context.Context, w *sectionWriter) 
 	if err := w.File("collectors.json", KindJSON, u, body); err != nil {
 		w.Note("write collectors.json failed: %s", err.Error())
 	}
+
+	// Per-exporter selfstat comes from the diagnostics endpoint; the agent
+	// cannot expose it any other way out-of-process.
+	if doc, ok := b.scrapeDiagnostics(ctx, w); ok && len(doc.Exporters) > 0 {
+		out, err := json.MarshalIndent(map[string]any{
+			"generated_at": doc.GeneratedAt,
+			"exporters":    doc.Exporters,
+		}, "", "  ")
+		if err != nil {
+			w.Note("marshal exporters.json failed: %s", err.Error())
+			return
+		}
+		if err := w.File("exporters.json", KindJSON, "diagnostics", out); err != nil {
+			w.Note("write exporters.json failed: %s", err.Error())
+		}
+	}
+}
+
+// diagnosticsDoc is the subset of GET /api/v1/diagnostics the flare splits into
+// its runtime and selfstat sections. RawMessage keeps it forward-compatible
+// with new fields the agent may add.
+type diagnosticsDoc struct {
+	GeneratedAt string          `json:"generated_at"`
+	Process     json.RawMessage `json:"process"`
+	MemStats    json.RawMessage `json:"memstats"`
+	Exporters   json.RawMessage `json:"exporters"`
+}
+
+// scrapeDiagnostics fetches the authenticated runtime diagnostics endpoint and
+// parses it. Unavailability (API disabled, unreachable, non-200, old agent
+// without the endpoint) is reported as a note and returns ok=false — never a
+// fatal section error. The agent API key id, when configured, is sent; it is
+// never written to the bundle.
+func (b *Builder) scrapeDiagnostics(ctx context.Context, w *sectionWriter) (*diagnosticsDoc, bool) {
+	if b.cfg == nil || !b.cfg.AgentAPI.Enabled {
+		w.Note("agent HTTP API disabled; cannot collect runtime diagnostics")
+		return nil, false
+	}
+	port := b.cfg.AgentAPI.Port
+	if port == 0 {
+		port = defaultAgentAPIPort
+	}
+	u := b.localURL(port, defaultDiagnosticsEndpoint)
+	hdr := map[string]string{}
+	if key := strings.TrimSpace(b.cfg.AgentAPI.APIKey); key != "" {
+		hdr[keyIDHeaderName] = key
+	}
+	body, res := b.scrapeHdr(ctx, u, hdr)
+	if res.Error != "" {
+		w.Note("diagnostics scrape failed: %s", res.Error)
+		return nil, false
+	}
+	if res.StatusCode != http.StatusOK {
+		w.Note("diagnostics endpoint returned HTTP %d (requires an agent version that serves %s)", res.StatusCode, defaultDiagnosticsEndpoint)
+		return nil, false
+	}
+	var doc diagnosticsDoc
+	if err := json.Unmarshal(body, &doc); err != nil {
+		w.Note("diagnostics response not valid JSON: %s", err.Error())
+		return nil, false
+	}
+	return &doc, true
+}
+
+// collectRuntime writes runtime/memstats.json from the diagnostics endpoint:
+// Go runtime.MemStats plus process/lifecycle info (uptime, started, goroutines,
+// pid, go version). It needs the running agent; offline it degrades to a note.
+func (b *Builder) collectRuntime(ctx context.Context, w *sectionWriter) error {
+	doc, ok := b.scrapeDiagnostics(ctx, w)
+	if !ok {
+		return nil
+	}
+	out, err := json.MarshalIndent(map[string]any{
+		"generated_at": doc.GeneratedAt,
+		"process":      doc.Process,
+		"memstats":     doc.MemStats,
+	}, "", "  ")
+	if err != nil {
+		return fmt.Errorf("marshal runtime diagnostics: %w", err)
+	}
+	return w.File("memstats.json", KindJSON, "diagnostics", out)
 }
 
 // collectConnectivity probes DNS + TCP + TLS reachability to the export targets.

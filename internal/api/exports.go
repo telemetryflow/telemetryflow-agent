@@ -26,6 +26,11 @@ func (s *Server) HandleReloadExported(w http.ResponseWriter, r *http.Request) {
 	s.handleReload(w, r)
 }
 
+// HandleDiagnosticsExported wraps the unexported handleDiagnostics handler.
+func (s *Server) HandleDiagnosticsExported(w http.ResponseWriter, r *http.Request) {
+	s.handleDiagnostics(w, r)
+}
+
 // HandlePodLogsExported wraps the unexported handlePodLogs handler.
 func (s *Server) HandlePodLogsExported(w http.ResponseWriter, r *http.Request) {
 	s.handlePodLogs(w, r)

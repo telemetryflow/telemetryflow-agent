@@ -432,3 +432,53 @@ func TestAgentGlobals_RegisteredOnInit(t *testing.T) {
 		t.Errorf("AgentVersionInfo missing version label")
 	}
 }
+
+// TestSnapshot_NonDestructive verifies Snapshot reports counters and timing
+// averages WITHOUT clearing the timing accumulators — the key property that
+// lets a diagnostics endpoint read stats without perturbing the regular
+// AllMetrics collector tick.
+func TestSnapshot_NonDestructive(t *testing.T) {
+	resetRegistry(t)
+
+	c := selfstat.RegisterStat("exporter.metrics_written", map[string]string{"exporter": "otlp"})
+	c.Set(42)
+	tm := selfstat.RegisterTimingStat("exporter.write_time_ns", map[string]string{"exporter": "otlp"})
+	tm.Add(100 * time.Nanosecond)
+	tm.Add(300 * time.Nanosecond) // avg = 200ns
+
+	first := indexSnapshot(selfstat.Snapshot())
+	if got := first["exporter.metrics_written"]; got.Kind != "counter" || got.Value != 42 {
+		t.Fatalf("counter snapshot = %+v, want counter/42", got)
+	}
+	if got := first["exporter.write_time_ns"]; got.Kind != "timing_avg_ns" || got.Value != 200 {
+		t.Fatalf("timing snapshot = %+v, want timing_avg_ns/200", got)
+	}
+
+	// A second Snapshot must return the SAME timing average — proving the
+	// accumulator was not cleared by the first read.
+	second := indexSnapshot(selfstat.Snapshot())
+	if got := second["exporter.write_time_ns"]; got.Value != 200 {
+		t.Fatalf("second timing snapshot = %d, want 200 (Snapshot must be non-destructive)", got.Value)
+	}
+
+	// A subsequent destructive Get still works and only then clears it.
+	if avg := tm.Get(); avg != 200 {
+		t.Fatalf("destructive Get = %d, want 200", avg)
+	}
+	if got := indexSnapshot(selfstat.Snapshot())["exporter.write_time_ns"]; got.Value != 0 {
+		t.Fatalf("after Get, timing snapshot = %d, want 0", got.Value)
+	}
+
+	// Labels are carried through.
+	if lbl := first["exporter.metrics_written"].Labels["exporter"]; lbl != "otlp" {
+		t.Fatalf("snapshot labels = %v, want exporter=otlp", first["exporter.metrics_written"].Labels)
+	}
+}
+
+func indexSnapshot(ss []selfstat.StatSnapshot) map[string]selfstat.StatSnapshot {
+	out := make(map[string]selfstat.StatSnapshot, len(ss))
+	for _, s := range ss {
+		out[s.Name] = s
+	}
+	return out
+}

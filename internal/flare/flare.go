@@ -311,6 +311,7 @@ func (b *Builder) sections() []section {
 		{name: "health", collect: b.collectHealth},
 		{name: "selfstat", collect: b.collectSelfMetrics},
 		{name: "connectivity", collect: b.collectConnectivity},
+		{name: "runtime", collect: b.collectRuntime},
 		{name: "pprof", optional: true, collect: b.collectPprof},
 	}
 }
