@@ -27,8 +27,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+_Nothing unreleased — the flare work below shipped in 1.3.8._
+
+## [1.3.8] - 2026-12-05
+
 ### Added
 
+- **`tfo-agent flare` — redacted diagnostic bundle for diagnosis & IRM.** A new
+  command collects a single archive (config, host/runtime, buffer, health,
+  self-metrics, connectivity, opt-in pprof) for support and incident response.
+  Secret-safe by construction: the raw config is captured **without resolving
+  `@{store:key}`/`${VAR}` references**, all text is scrubbed (platform keys, URI
+  credentials, PEM private keys, JWT/bearer tokens, cloud access keys) and a
+  **fail-closed scan gate** aborts the flare (writing no archive) if any
+  secret-shaped value survives. Works whether the agent is running (scrapes the
+  local health and Prometheus self-metrics endpoints) or stopped (reading config
+  and disk, plus a fresh connectivity probe). Optional, consent-gated `--upload` posts the
+  flare to the platform IRM intake, reusing the agent's ingestion-key auth. New
+  `internal/flare` package + `cmd/tfo-agent flare`; gosec/staticcheck clean, 81%
+  unit coverage including redaction golden/fuzz tests. Design: [docs/FLARE.md](docs/FLARE.md).
+- **Startup banner on `tfo-agent flare`.** The command now prints the same
+  `version.Banner()` as `tfo-agent`/`tfo-agent start` at the top of its human
+  output (suppressed under `--json`, which stays a clean, parseable document).
 - **`tfo-agent flare` — new live & inventory sections.** The bundle now also
   captures: `integrations/inventory.json` (a secret-free enumeration of enabled
   collectors and integrations — names and `enabled` flags only, custom
@@ -83,6 +103,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Version bump **1.3.7 → 1.3.8**; `internal/version` `OTELSDKVersion`
+  `1.47.0 → 1.48.0`; helm `appVersion` `1.3.7 → 1.3.8` (chart `1.1.3 → 1.1.4`),
+  image tags, `.env.example`, all badges, and the `docs/` version/SDK headers
+  updated in lockstep.
 - **`internal/flare` `scrape` is now header-aware (`scrapeHdr`)** so authenticated
   agent-API endpoints (`/api/v1/collectors`, `/api/v1/diagnostics`, `/debug/pprof`)
   can be scraped with the configured API key id; the key is never written to the
@@ -92,34 +116,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`docs/FLARE.md` status updated to an honest per-phase breakdown** — Phases
   1, 2, 4, 5 and 6 complete; Phase 3 provisional (IRM upload contract) — with
   each bundle file marked implemented/planned.
-
-## [1.3.8] - 2026-12-05
-
-### Added
-
-- **`tfo-agent flare` — redacted diagnostic bundle for diagnosis & IRM.** A new
-  command collects a single archive (config, host/runtime, buffer, health,
-  self-metrics, connectivity, opt-in pprof) for support and incident response.
-  Secret-safe by construction: the raw config is captured **without resolving
-  `@{store:key}`/`${VAR}` references**, all text is scrubbed (platform keys, URI
-  credentials, PEM private keys, JWT/bearer tokens, cloud access keys) and a
-  **fail-closed scan gate** aborts the flare (writing no archive) if any
-  secret-shaped value survives. Works whether the agent is running (scrapes the
-  local health and Prometheus self-metrics endpoints) or stopped (reading config
-  and disk, plus a fresh connectivity probe). Optional, consent-gated `--upload` posts the
-  flare to the platform IRM intake, reusing the agent's ingestion-key auth. New
-  `internal/flare` package + `cmd/tfo-agent flare`; gosec/staticcheck clean, 81%
-  unit coverage including redaction golden/fuzz tests. Design: [docs/FLARE.md](docs/FLARE.md).
-- **Startup banner on `tfo-agent flare`.** The command now prints the same
-  `version.Banner()` as `tfo-agent`/`tfo-agent start` at the top of its human
-  output (suppressed under `--json`, which stays a clean, parseable document).
-
-### Changed
-
-- Version bump **1.3.7 → 1.3.8**; `internal/version` `OTELSDKVersion`
-  `1.47.0 → 1.48.0`; helm `appVersion` `1.3.7 → 1.3.8` (chart `1.1.3 → 1.1.4`),
-  image tags, `.env.example`, all badges, and the `docs/` version/SDK headers
-  updated in lockstep.
 
 ### Security
 

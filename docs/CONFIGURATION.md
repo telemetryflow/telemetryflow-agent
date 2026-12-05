@@ -554,6 +554,37 @@ persister:
 | `statefile`      | string   | `/var/lib/tfo-agent/state.json`  | JSON path used for atomic state writes.                           |
 | `save_interval`  | duration | `5m`                             | Periodic save cadence in addition to the shutdown save.           |
 
+### Agent API & Diagnostics
+
+The agent exposes a small local HTTP API (default port `8889`, separate from the
+Prometheus `/metrics` server on `8888`). All routes except health require the
+configured API key; the flare command scrapes them to build its live sections.
+
+```yaml
+agent_api:
+  enabled: true
+  port: 8889
+  # Opt-in net/http/pprof mount (/debug/pprof/*) on this API's own mux, behind
+  # the same API-key auth. Off by default — a heap/goroutine dump is sensitive.
+  enable_pprof: false
+```
+
+| Field          | Type | Default | Description                                                                             |
+| -------------- | ---- | ------- | --------------------------------------------------------------------------------------- |
+| `enabled`      | bool | `true`  | Serves the agent API (`/api/v1/health`, `/api/v1/collectors`, `/api/v1/diagnostics`).   |
+| `port`         | int  | `8889`  | Listen port for the agent API.                                                          |
+| `enable_pprof` | bool | `false` | Mounts `/debug/pprof/*` on the API mux (authenticated). Needed for `flare --include pprof` live heap/goroutine capture. |
+
+- **`GET /api/v1/diagnostics`** returns a secret-free runtime snapshot (a
+  `runtime.MemStats` subset, process/uptime info, the reload lifecycle, heartbeat
+  state, and a per-exporter `selfstat` snapshot). It is the source
+  `tfo-agent flare` reads for its `runtime/`, `connectivity/heartbeat.json`, and
+  `health/status.json` lifecycle fields.
+- **Crash-loop auto-flare** (`supervisor.auto_flare`) auto-captures a redacted
+  flare when a collector crash-loops — opt-in, rate-limited and disk-bounded. See
+  [SUPERVISOR.md](SUPERVISOR.md#crash-loop-auto-flare) for the full config, and
+  [FLARE.md](FLARE.md) for the bundle contents and redaction guarantees.
+
 ### Secret Stores
 
 The `@{store:key}` resolver lets the YAML reference secrets by logical name
