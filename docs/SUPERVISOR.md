@@ -168,7 +168,9 @@ Available when `agent_api.enabled: true` (no longer requires K8s collector):
 | `GET`  | `/api/v1/pods/{ns}/{pod}/logs` | K8s pod log streaming (requires K8s)    |
 
 All endpoints (except `/health`) require API key authentication via `X-TelemetryFlow-Key-ID` header.
-`/api/v1/diagnostics` does **not** require supervisor mode and returns a secret-free snapshot; its per-exporter stats use a non-destructive `selfstat.Snapshot()` that never perturbs the regular metric pipeline.
+`/api/v1/diagnostics` does **not** require supervisor mode and returns a secret-free snapshot (`runtime.MemStats`, process/uptime, reload lifecycle, heartbeat state, per-exporter stats); its per-exporter stats use a non-destructive `selfstat.Snapshot()` that never perturbs the regular metric pipeline.
+
+When `agent_api.enable_pprof: true` (default **false**), the Go profiling endpoints are also mounted — `GET /debug/pprof/` and the `heap`/`goroutine`/`profile`/`trace` subpaths — on the agent API's own mux, behind the same API-key auth. They are opt-in because a heap dump is a sensitive surface; enable them only when collecting a profile (e.g. via `tfo-agent flare --include pprof`).
 
 ## Prometheus Self-Metrics
 

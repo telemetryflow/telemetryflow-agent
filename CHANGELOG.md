@@ -42,28 +42,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Agent diagnostics endpoint `GET /api/v1/diagnostics`.** A new authenticated
   agent-API route (behind the existing API-key middleware; not supervisor-gated)
   returns a secret-free runtime snapshot: a curated `runtime.MemStats` subset,
-  process/lifecycle info (uptime, started, pid, Go version, goroutine count), and
-  a per-exporter `selfstat` snapshot. It is the source `tfo-agent flare` scrapes
-  for its new `runtime/memstats.json` and `selfstat/exporters.json` sections,
-  which it cannot gather out-of-process.
+  process info (uptime, started, pid, Go version, goroutine count), the reload
+  lifecycle (`reload_count`, `last_reload_unix`), heartbeat state (last sent,
+  last error, success/error counts), and a per-exporter `selfstat` snapshot. It
+  is the source `tfo-agent flare` scrapes for its `runtime/memstats.json`,
+  `selfstat/exporters.json`, `connectivity/heartbeat.json`, and the
+  `health/status.json` lifecycle fields — none of which it can gather
+  out-of-process.
+- **`tfo-agent flare` — the remaining live sections.** `connectivity/heartbeat.json`
+  (heartbeat last-sent/error/counts), `health/status.json` enriched with the
+  reload lifecycle, and, with `--include pprof`, `pprof/heap.pprof` alongside
+  `pprof/goroutines.txt`. The diagnostics scrape is memoized — fetched at most
+  once per flare and shared across sections. This completes flare Phases 2, 4
+  and 6.
+- **Opt-in pprof mount (`agent_api.enable_pprof`, default `false`).** When set,
+  `net/http/pprof` is mounted on the agent API's own mux behind the same API-key
+  auth (`/debug/pprof/…`), so `--include pprof` can collect heap/goroutine
+  profiles from a running agent. Off by default because a heap dump is a
+  sensitive surface. The live CPU profile is intentionally not collected by the
+  flare (it blocks for a sampling window).
 - **`selfstat.Snapshot()` — non-destructive stats read.** A point-in-time view of
   all counters and timing averages that, unlike `AllMetrics()`, does **not** clear
   `TimingStat` accumulators — so the diagnostics endpoint can be read out-of-band
   without stealing samples from the regular self-metrics collector tick.
+- **Reload lifecycle counters on the agent.** `ReloadConfig` (SIGHUP or API) now
+  tracks a reload count and last-reload time, surfaced via the diagnostics
+  endpoint.
 
 ### Changed
 
 - **`internal/flare` `scrape` is now header-aware (`scrapeHdr`)** so authenticated
-  agent-API endpoints (`/api/v1/collectors`, `/api/v1/diagnostics`) can be
-  scraped with the configured API key id; the key is never written to the bundle.
-  Live sections degrade to a manifest note (never a fatal error) when the agent
-  API is disabled, unreachable, returns non-200, or is too old to serve an
+  agent-API endpoints (`/api/v1/collectors`, `/api/v1/diagnostics`, `/debug/pprof`)
+  can be scraped with the configured API key id; the key is never written to the
+  bundle. Live sections degrade to a manifest note (never a fatal error) when the
+  agent API is disabled, unreachable, returns non-200, or is too old to serve an
   endpoint.
-- **`docs/FLARE.md` status corrected to an honest per-phase breakdown** (Phase 1
-  complete; Phases 2, 4 & 6 partial; Phase 3 provisional; Phase 5 not started),
-  with each bundle file marked implemented/planned and the remaining work scoped
-  to the Phase 6 remainder (heartbeat state, `status.json` reload/SIGHUP lifecycle
-  counters, and a pprof mount — all needing agent-core instrumentation).
+- **`docs/FLARE.md` status corrected to an honest per-phase breakdown** — Phases
+  1, 2, 4 and 6 complete; Phase 3 provisional (IRM upload contract); Phase 5
+  (crash-loop auto-flare, flare self-counters) not started — with each bundle
+  file marked implemented/planned.
 
 ## [1.3.8] - 2026-12-05
 

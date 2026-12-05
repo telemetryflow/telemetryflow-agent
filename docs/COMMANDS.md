@@ -319,7 +319,7 @@ gracefully and the affected sections note it.
 -o, --output string      Archive path (default ./tfo-agent-flare-<host>-<ts>.zip)
     --incident string    Incident/case id stamped into the flare (IRM correlation)
     --since duration     Time window for time-bounded sections, e.g. logs (default 1h)
-    --include strings    Opt-in sections to add (repeatable; e.g. pprof)
+    --include strings    Opt-in sections to add (repeatable; e.g. pprof — requires agent_api.enable_pprof)
     --exclude strings    Sections to drop (repeatable; e.g. logs)
     --upload             Upload the flare to the platform after building (asks first)
     --upload-path string Override the platform IRM intake path (provisional contract)
@@ -333,12 +333,16 @@ gracefully and the affected sections note it.
 **Sections** (each recorded in `manifest.json` with its source, size, redaction
 count and any collection error): `metadata` (incl. the flare's own run log
 `flare.log`), `config`, `integrations` (secret-free inventory of enabled
-collectors/integrations), `host`, `buffer`, `logs`, `health` (incl. a normalized
-`status.json`), `selfstat` (Prometheus self-metrics, per-collector
-`collectors.json`, and per-exporter `exporters.json`), `connectivity`, `runtime`
-(`memstats.json` — Go `runtime.MemStats` + process/uptime), and the opt-in
-`pprof`. A failed section is noted in the manifest and does not abort its
-siblings; live sections degrade to a note when the agent API is unreachable.
+collectors/integrations), `host`, `buffer`, `logs`, `health` (normalized
+`status.json` with reload lifecycle), `selfstat` (Prometheus self-metrics,
+per-collector `collectors.json`, per-exporter `exporters.json`), `connectivity`
+(endpoint probe + `heartbeat.json`), `runtime` (`memstats.json` — Go
+`runtime.MemStats` + process/uptime), and the opt-in `pprof`
+(`goroutines.txt` + `heap.pprof`). A failed section is noted in the manifest and
+does not abort its siblings; live sections degrade to a note when the agent API
+is unreachable. The live `selfstat`/`connectivity`/`runtime`/`health` lifecycle
+data and `pprof` come from the authenticated `GET /api/v1/diagnostics` endpoint
+(`pprof` additionally requires `agent_api.enable_pprof: true`).
 
 **Output (default):**
 
