@@ -18,6 +18,7 @@ import (
 
 	"github.com/telemetryflow/telemetryflow-agent/internal/config"
 	"github.com/telemetryflow/telemetryflow-agent/internal/flare"
+	"github.com/telemetryflow/telemetryflow-agent/internal/version"
 )
 
 // flareCmd returns the flare command — collect a redacted diagnostic bundle for
@@ -99,6 +100,12 @@ type flareParams struct {
 // runFlare orchestrates config load, bundle build, optional upload, and output.
 func runFlare(cmd *cobra.Command, p flareParams) error {
 	out := cmd.OutOrStdout()
+
+	// Startup banner — same as `tfo-agent` / `tfo-agent start`. Human output
+	// only; --json must stay a clean, parseable document.
+	if !p.jsonOut {
+		fmt.Fprint(out, version.Banner())
+	}
 
 	// Config is optional: a flare is useful precisely when the agent won't
 	// start. A load failure degrades to a nil config (sections note it).
