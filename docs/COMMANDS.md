@@ -289,10 +289,12 @@ read), all text is scrubbed, and a **fail-closed scan gate** aborts the flare
 is written `0600` under a `0700` staging directory.
 
 A flare is useful precisely when the agent won't start, so it works whether the
-agent is **running** (scrapes the local health endpoint `/api/v1/health` and the
-Prometheus self-metrics endpoint `/metrics`) or **stopped** (config + disk + a
-verifying connectivity probe; never `InsecureSkipVerify`). If the config does
-not load, the flare degrades gracefully and the affected sections note it.
+agent is **running** (scrapes the local agent API — `/api/v1/health`,
+`/api/v1/collectors`, and `/api/v1/diagnostics`, the last two authenticated with
+the configured API key id — plus the Prometheus self-metrics endpoint
+`/metrics`) or **stopped** (config + disk + a verifying connectivity probe;
+never `InsecureSkipVerify`). If the config does not load, the flare degrades
+gracefully and the affected sections note it.
 
 ```bash
 # Collect everything collectable; write a redacted zip to the current directory
@@ -329,10 +331,14 @@ not load, the flare degrades gracefully and the affected sections note it.
 ```
 
 **Sections** (each recorded in `manifest.json` with its source, size, redaction
-count and any collection error): `metadata`, `config`, `host`, `buffer`,
-`logs`, `health`, `selfstat` (self-metrics), `connectivity`, and the opt-in
+count and any collection error): `metadata` (incl. the flare's own run log
+`flare.log`), `config`, `integrations` (secret-free inventory of enabled
+collectors/integrations), `host`, `buffer`, `logs`, `health` (incl. a normalized
+`status.json`), `selfstat` (Prometheus self-metrics, per-collector
+`collectors.json`, and per-exporter `exporters.json`), `connectivity`, `runtime`
+(`memstats.json` — Go `runtime.MemStats` + process/uptime), and the opt-in
 `pprof`. A failed section is noted in the manifest and does not abort its
-siblings.
+siblings; live sections degrade to a note when the agent API is unreachable.
 
 **Output (default):**
 

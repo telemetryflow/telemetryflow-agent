@@ -590,8 +590,10 @@ curl http://localhost:8888/metrics
 #### Recommended: generate a flare
 
 The fastest and safest way to gather everything needed for a support request or
-incident is a **flare** — one redacted archive with config, host/runtime state,
-buffer, logs, health, self-metrics and connectivity diagnostics. It redacts
+incident is a **flare** — one redacted archive with config, a secret-free
+collector/integration inventory, host/runtime state (incl. `runtime.MemStats`
+and uptime), buffer, logs, health, self-metrics (per-collector and per-exporter)
+and connectivity diagnostics. It redacts
 secrets by construction (the raw config is captured without resolving
 `@{store:key}`/`${VAR}` references, cert/key files are recorded as paths, and a
 fail-closed gate aborts if any secret-shaped value survives), so the bundle is

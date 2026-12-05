@@ -27,6 +27,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`tfo-agent flare` — new live & inventory sections.** The bundle now also
+  captures: `integrations/inventory.json` (a secret-free enumeration of enabled
+  collectors and integrations — names and `enabled` flags only, custom
+  integrations counted; works offline, so it is present even when the agent will
+  not start); `selfstat/collectors.json` (per-collector state via the
+  authenticated `GET /api/v1/collectors`); `health/status.json` (a normalized
+  `scraped_at`/`reachable`/`status_code` summary with the parsed health body
+  merged in, written even when the agent API is unreachable); and
+  `metadata/flare.log` (the flare run's own per-section outcome log, written
+  before the redaction gate so it is scanned like every other file).
+- **Agent diagnostics endpoint `GET /api/v1/diagnostics`.** A new authenticated
+  agent-API route (behind the existing API-key middleware; not supervisor-gated)
+  returns a secret-free runtime snapshot: a curated `runtime.MemStats` subset,
+  process/lifecycle info (uptime, started, pid, Go version, goroutine count), and
+  a per-exporter `selfstat` snapshot. It is the source `tfo-agent flare` scrapes
+  for its new `runtime/memstats.json` and `selfstat/exporters.json` sections,
+  which it cannot gather out-of-process.
+- **`selfstat.Snapshot()` — non-destructive stats read.** A point-in-time view of
+  all counters and timing averages that, unlike `AllMetrics()`, does **not** clear
+  `TimingStat` accumulators — so the diagnostics endpoint can be read out-of-band
+  without stealing samples from the regular self-metrics collector tick.
+
+### Changed
+
+- **`internal/flare` `scrape` is now header-aware (`scrapeHdr`)** so authenticated
+  agent-API endpoints (`/api/v1/collectors`, `/api/v1/diagnostics`) can be
+  scraped with the configured API key id; the key is never written to the bundle.
+  Live sections degrade to a manifest note (never a fatal error) when the agent
+  API is disabled, unreachable, returns non-200, or is too old to serve an
+  endpoint.
+- **`docs/FLARE.md` status corrected to an honest per-phase breakdown** (Phase 1
+  complete; Phases 2, 4 & 6 partial; Phase 3 provisional; Phase 5 not started),
+  with each bundle file marked implemented/planned and the remaining work scoped
+  to the Phase 6 remainder (heartbeat state, `status.json` reload/SIGHUP lifecycle
+  counters, and a pprof mount — all needing agent-core instrumentation).
+
 ## [1.3.8] - 2026-12-05
 
 ### Added

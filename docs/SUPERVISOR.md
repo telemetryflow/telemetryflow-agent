@@ -164,9 +164,11 @@ Available when `agent_api.enabled: true` (no longer requires K8s collector):
 | `GET`  | `/api/v1/health`               | Health check (includes `agent_running`) |
 | `GET`  | `/api/v1/collectors`           | Collector states (supervisor mode)      |
 | `POST` | `/api/v1/reload`               | Trigger config reload                   |
+| `GET`  | `/api/v1/diagnostics`          | Runtime diagnostics: `runtime.MemStats`, process/uptime, per-exporter selfstat (source for `tfo-agent flare`) |
 | `GET`  | `/api/v1/pods/{ns}/{pod}/logs` | K8s pod log streaming (requires K8s)    |
 
 All endpoints (except `/health`) require API key authentication via `X-TelemetryFlow-Key-ID` header.
+`/api/v1/diagnostics` does **not** require supervisor mode and returns a secret-free snapshot; its per-exporter stats use a non-destructive `selfstat.Snapshot()` that never perturbs the regular metric pipeline.
 
 ## Prometheus Self-Metrics
 
