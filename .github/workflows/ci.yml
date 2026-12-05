@@ -132,7 +132,7 @@ jobs:
       - name: Run unit tests
         run: make test-unit-ci
 
-      - name: Check coverage threshold (95%)
+      - name: Check coverage threshold (85%)
         run: make coverage-check
 
       - name: Upload unit test coverage

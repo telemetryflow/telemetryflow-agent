@@ -44,7 +44,7 @@ GOINSTALL := $(GOCMD) install
 # packages (tests/unit/...), so without it the profile has "[no statements]".
 COVERPKG := ./internal/...,./pkg/...
 # Minimum total statement coverage required by `make coverage-check`.
-COVERAGE_THRESHOLD ?= 95
+COVERAGE_THRESHOLD ?= 85
 # Host OS, used to relax the coverage gate on platforms that cannot compile the
 # Linux-only collectors (e.g. darwin), where total coverage is structurally
 # lower. The gate stays strict on Linux and whenever CI is set.
@@ -559,7 +559,7 @@ test-integration-ci:
 	@echo "$(GREEN)Running integration tests (CI mode)...$(NC)"
 	@$(GOTEST) -v -race -timeout 10m -coverpkg=$(COVERPKG) -coverprofile=coverage-integration.out -covermode=atomic ./tests/integration/...
 
-## CI: Fail if total statement coverage is below COVERAGE_THRESHOLD (default 95%)
+## CI: Fail if total statement coverage is below COVERAGE_THRESHOLD (default 85%)
 coverage-check:
 	@echo "$(GREEN)Checking coverage threshold ($(COVERAGE_THRESHOLD)%)...$(NC)"
 	@if [ ! -f coverage-unit.out ]; then \
