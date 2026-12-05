@@ -2,16 +2,17 @@
 //
 // TelemetryFlow Agent - AI-Powered Observability & Incident Response Management (IRM) Platform
 // Copyright (c) 2024-2026 Telemetri Data Indonesia. All rights reserved.
-package flare
+package flare_test
 
 import (
 	"fmt"
+	"github.com/telemetryflow/telemetryflow-agent/internal/flare"
 	"strings"
 	"testing"
 )
 
 func TestScrubText(t *testing.T) {
-	r := NewRedactor(RedactStrict)
+	r := flare.NewRedactor(flare.RedactStrict)
 	tests := []struct {
 		name       string
 		in         string
@@ -22,7 +23,7 @@ func TestScrubText(t *testing.T) {
 			name:       "platform secret",
 			in:         "key=tfs_abc123DEF456ghi",
 			mustNotHas: []string{"tfs_abc123DEF456ghi"},
-			mustHas:    []string{redactedToken},
+			mustHas:    []string{flare.RedactedTokenForTest},
 		},
 		{
 			name:       "platform key id",
@@ -33,7 +34,7 @@ func TestScrubText(t *testing.T) {
 			name:       "uri credentials masked, host kept",
 			in:         "postgres://admin:s3cr3tPass@db.internal:5432/app",
 			mustNotHas: []string{"s3cr3tPass", "admin:"},
-			mustHas:    []string{"db.internal:5432", redactedToken},
+			mustHas:    []string{"db.internal:5432", flare.RedactedTokenForTest},
 		},
 		{
 			name:       "jwt",
@@ -89,7 +90,7 @@ items:
   - name: ok
 # trailing comment with tfs_leakedsecret999
 `
-	r := NewRedactor(RedactStrict)
+	r := flare.NewRedactor(flare.RedactStrict)
 	out, n := r.RedactYAML([]byte(raw))
 	got := string(out)
 
@@ -107,7 +108,7 @@ items:
 		}
 	}
 	// Non-secret structure must survive.
-	for _, s := range []string{"collector:4317", "db:5432", redactedToken, "enabled"} {
+	for _, s := range []string{"collector:4317", "db:5432", flare.RedactedTokenForTest, "enabled"} {
 		if !strings.Contains(got, s) {
 			t.Errorf("redacted YAML missing expected %q\n---\n%s", s, got)
 		}
@@ -123,7 +124,7 @@ items:
 
 func TestRedactYAML_MalformedFallsBackToScrub(t *testing.T) {
 	raw := "this: is: not: valid: yaml: [oops tfs_leakedsecretabc123\n"
-	r := NewRedactor(RedactStrict)
+	r := flare.NewRedactor(flare.RedactStrict)
 	out, _ := r.RedactYAML([]byte(raw))
 	if strings.Contains(string(out), "tfs_leakedsecretabc123") {
 		t.Errorf("malformed YAML path leaked secret: %s", out)
@@ -141,7 +142,7 @@ func TestIsSensitiveKey(t *testing.T) {
 		"PASSWORD", "Api_Key_Secret",
 	}
 	for _, k := range sensitive {
-		if !isSensitiveKey(k) {
+		if !flare.IsSensitiveKeyForTest(k) {
 			t.Errorf("expected %q to be sensitive", k)
 		}
 	}
@@ -151,14 +152,14 @@ func TestIsSensitiveKey(t *testing.T) {
 		"endpoint", "uri", "url", "hostname", "enabled", "port", "key_path",
 	}
 	for _, k := range notSensitive {
-		if isSensitiveKey(k) {
+		if flare.IsSensitiveKeyForTest(k) {
 			t.Errorf("did not expect %q to be treated as a secret key", k)
 		}
 	}
 }
 
 func TestScanGateDetectsRealSecrets(t *testing.T) {
-	r := NewRedactor(RedactStrict)
+	r := flare.NewRedactor(flare.RedactStrict)
 	cases := map[string]string{
 		"platform-secret": "tfs_abc123def456ghi",
 		"pem-private-key": "-----BEGIN RSA PRIVATE KEY-----\nMIIBOgIBAAJB\n-----END RSA PRIVATE KEY-----",
@@ -186,7 +187,7 @@ func TestScanGateDetectsRealSecrets(t *testing.T) {
 // TestRedactionFuzz injects secret-shaped values under many keys and asserts the
 // gate finds nothing after redaction — the highest-value safety property.
 func TestRedactionFuzz(t *testing.T) {
-	r := NewRedactor(RedactStrict)
+	r := flare.NewRedactor(flare.RedactStrict)
 	secrets := []string{
 		"tfs_" + strings.Repeat("a1B2", 6),
 		"-----BEGIN EC PRIVATE KEY-----\n" + strings.Repeat("MIIB0wIBA", 3) + "\n-----END EC PRIVATE KEY-----",

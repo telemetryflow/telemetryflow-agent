@@ -2,10 +2,11 @@
 //
 // TelemetryFlow Agent - AI-Powered Observability & Incident Response Management (IRM) Platform
 // Copyright (c) 2024-2026 Telemetri Data Indonesia. All rights reserved.
-package flare
+package flare_test
 
 import (
 	"context"
+	"github.com/telemetryflow/telemetryflow-agent/internal/flare"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -15,14 +16,14 @@ import (
 	"time"
 )
 
-func writeTempArchive(t *testing.T) *Result {
+func writeTempArchive(t *testing.T) *flare.Result {
 	t.Helper()
 	dir := t.TempDir()
 	p := filepath.Join(dir, "flare.zip")
 	if err := os.WriteFile(p, []byte("PK\x03\x04 fake archive bytes"), 0o600); err != nil {
 		t.Fatalf("write archive: %v", err)
 	}
-	return &Result{Path: p, Bytes: 10, SHA256: "deadbeef"}
+	return &flare.Result{Path: p, Bytes: 10, SHA256: "deadbeef"}
 }
 
 func TestUpload_Success(t *testing.T) {
@@ -30,8 +31,8 @@ func TestUpload_Success(t *testing.T) {
 	var gotFileBytes int64
 
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotKeyID = r.Header.Get(keyIDHeaderName)
-		gotKeySecret = r.Header.Get(keySecretHdrName)
+		gotKeyID = r.Header.Get(flare.KeyIDHeaderNameForTest)
+		gotKeySecret = r.Header.Get(flare.KeySecretHdrNameForTest)
 		if err := r.ParseMultipartForm(1 << 20); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
@@ -49,8 +50,8 @@ func TestUpload_Success(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	u := NewUploader(ts.URL, "tfk_id1", "tfs_secret1", 5*time.Second,
-		WithUploadHTTPClient(ts.Client()), WithUploadPath("/intake"))
+	u := flare.NewUploader(ts.URL, "tfk_id1", "tfs_secret1", 5*time.Second,
+		flare.WithUploadHTTPClient(ts.Client()), flare.WithUploadPath("/intake"))
 	res := writeTempArchive(t)
 
 	resp, err := u.Upload(context.Background(), res, "INC-9", "host1")
@@ -80,14 +81,14 @@ func TestUpload_ServerError(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	u := NewUploader(ts.URL, "tfk", "tfs", 5*time.Second, WithUploadHTTPClient(ts.Client()))
+	u := flare.NewUploader(ts.URL, "tfk", "tfs", 5*time.Second, flare.WithUploadHTTPClient(ts.Client()))
 	if _, err := u.Upload(context.Background(), writeTempArchive(t), "", "h"); err == nil {
 		t.Fatal("expected error on HTTP 500")
 	}
 }
 
 func TestUpload_MissingKey(t *testing.T) {
-	u := NewUploader("https://example.invalid", "", "", time.Second)
+	u := flare.NewUploader("https://example.invalid", "", "", time.Second)
 	if _, err := u.Upload(context.Background(), writeTempArchive(t), "", "h"); err == nil {
 		t.Fatal("expected error when ingestion key is not configured")
 	}
@@ -103,9 +104,9 @@ func TestParseUploadResponse_Shapes(t *testing.T) {
 		`not json`:                       "",
 	}
 	for body, want := range cases {
-		got := parseUploadResponse([]byte(body), 200)
+		got := flare.ParseUploadResponseForTest([]byte(body), 200)
 		if got.ReferenceID != want {
-			t.Errorf("parseUploadResponse(%q) = %q, want %q", body, got.ReferenceID, want)
+			t.Errorf("flare.ParseUploadResponseForTest(%q) = %q, want %q", body, got.ReferenceID, want)
 		}
 	}
 }

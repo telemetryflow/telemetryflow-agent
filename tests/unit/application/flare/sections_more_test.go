@@ -2,10 +2,11 @@
 //
 // TelemetryFlow Agent - AI-Powered Observability & Incident Response Management (IRM) Platform
 // Copyright (c) 2024-2026 Telemetri Data Indonesia. All rights reserved.
-package flare
+package flare_test
 
 import (
 	"context"
+	"github.com/telemetryflow/telemetryflow-agent/internal/flare"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -26,10 +27,10 @@ func TestCollectLogs_TailAndScrub(t *testing.T) {
 	}
 	cfg := &config.Config{}
 	cfg.Logging.File = logPath
-	b := NewBuilder(cfg, zap.NewNop())
+	b := flare.NewBuilder(cfg, zap.NewNop())
 
 	sw, staging := newSW(t, b, "logs")
-	if err := b.collectLogs(context.Background(), sw); err != nil {
+	if err := b.CollectLogsForTest(context.Background(), sw); err != nil {
 		t.Fatalf("collectLogs: %v", err)
 	}
 	out := readFileOrEmpty(t, staging, "logs/agent.log.tail")
@@ -46,15 +47,15 @@ func TestCollectLogs_TailAndScrub(t *testing.T) {
 
 func TestCollectLogs_StdoutNote(t *testing.T) {
 	cfg := &config.Config{} // no Logging.File
-	b := NewBuilder(cfg, zap.NewNop())
+	b := flare.NewBuilder(cfg, zap.NewNop())
 	sw, staging := newSW(t, b, "logs")
-	if err := b.collectLogs(context.Background(), sw); err != nil {
+	if err := b.CollectLogsForTest(context.Background(), sw); err != nil {
 		t.Fatal(err)
 	}
 	if readFileOrEmpty(t, staging, "logs/agent.log.tail") != "" {
 		t.Error("expected no tail file when logging.file unset")
 	}
-	if len(sw.notes) == 0 {
+	if len(sw.Notes()) == 0 {
 		t.Error("expected a stdout note")
 	}
 }
@@ -66,9 +67,9 @@ func TestTailFileBoundedToSuffix(t *testing.T) {
 	if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	out, err := tailFile(p, 8)
+	out, err := flare.TailFileForTest(p, 8)
 	if err != nil {
-		t.Fatalf("tailFile: %v", err)
+		t.Fatalf("flare.TailFileForTest: %v", err)
 	}
 	if int64(len(out)) > 8 {
 		t.Errorf("tail exceeded max: %d bytes", len(out))
@@ -88,10 +89,10 @@ func TestCollectPprof_Enabled(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.AgentAPI.Enabled = true
 	cfg.AgentAPI.Port = port
-	b := NewBuilder(cfg, zap.NewNop(), WithLocalHost(host), WithHTTPClient(ts.Client()))
+	b := flare.NewBuilder(cfg, zap.NewNop(), flare.WithLocalHost(host), flare.WithHTTPClient(ts.Client()))
 
 	sw, staging := newSW(t, b, "pprof")
-	if err := b.collectPprof(context.Background(), sw); err != nil {
+	if err := b.CollectPprofForTest(context.Background(), sw); err != nil {
 		t.Fatalf("collectPprof: %v", err)
 	}
 	if out := readFileOrEmpty(t, staging, "pprof/goroutines.txt"); !strings.Contains(out, "goroutine profile") {
@@ -100,15 +101,15 @@ func TestCollectPprof_Enabled(t *testing.T) {
 }
 
 func TestCollectPprof_Disabled(t *testing.T) {
-	b := NewBuilder(&config.Config{}, zap.NewNop())
+	b := flare.NewBuilder(&config.Config{}, zap.NewNop())
 	sw, staging := newSW(t, b, "pprof")
-	if err := b.collectPprof(context.Background(), sw); err != nil {
+	if err := b.CollectPprofForTest(context.Background(), sw); err != nil {
 		t.Fatal(err)
 	}
 	if readFileOrEmpty(t, staging, "pprof/goroutines.txt") != "" {
 		t.Error("expected no pprof file when API disabled")
 	}
-	if len(sw.notes) == 0 {
+	if len(sw.Notes()) == 0 {
 		t.Error("expected a note when pprof unavailable")
 	}
 }
@@ -119,10 +120,10 @@ func TestConnectivityTLSProbeRecordsHandshake(t *testing.T) {
 
 	cfg := &config.Config{}
 	cfg.TelemetryFlow.Endpoint = ts.URL // https://127.0.0.1:port
-	b := NewBuilder(cfg, zap.NewNop())
+	b := flare.NewBuilder(cfg, zap.NewNop())
 
 	sw, staging := newSW(t, b, "connectivity")
-	if err := b.collectConnectivity(context.Background(), sw); err != nil {
+	if err := b.CollectConnectivityForTest(context.Background(), sw); err != nil {
 		t.Fatalf("collectConnectivity: %v", err)
 	}
 	out := readFileOrEmpty(t, staging, "connectivity/endpoint-probe.json")
@@ -139,8 +140,8 @@ func TestConnectivityTLSProbeRecordsHandshake(t *testing.T) {
 func TestSchemeDefaultPort(t *testing.T) {
 	cases := map[string]string{"http": "80", "https": "443", "grpc": "4317", "": "4317"}
 	for scheme, want := range cases {
-		if got := schemeDefaultPort(scheme); got != want {
-			t.Errorf("schemeDefaultPort(%q) = %q, want %q", scheme, got, want)
+		if got := flare.SchemeDefaultPortForTest(scheme); got != want {
+			t.Errorf("flare.SchemeDefaultPortForTest(%q) = %q, want %q", scheme, got, want)
 		}
 	}
 }
@@ -148,14 +149,14 @@ func TestSchemeDefaultPort(t *testing.T) {
 func TestEnvAllowlistDump(t *testing.T) {
 	t.Setenv("TFO_LOG_LEVEL", "debug")
 	t.Setenv("TFO_SECRET_THING", "should-not-show")
-	out := envAllowlistDump()
+	out := flare.EnvAllowlistDumpForTest()
 	if !strings.Contains(out, "TFO_LOG_LEVEL=debug") {
 		t.Errorf("allowlisted value should be shown: %q", out)
 	}
 	if strings.Contains(out, "should-not-show") {
 		t.Errorf("non-allowlisted value leaked: %q", out)
 	}
-	if !strings.Contains(out, "TFO_SECRET_THING="+redactedToken) {
+	if !strings.Contains(out, "TFO_SECRET_THING="+flare.RedactedTokenForTest) {
 		t.Errorf("non-allowlisted key should be redacted: %q", out)
 	}
 }

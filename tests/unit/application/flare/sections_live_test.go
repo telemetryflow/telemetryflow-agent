@@ -2,10 +2,11 @@
 //
 // TelemetryFlow Agent - AI-Powered Observability & Incident Response Management (IRM) Platform
 // Copyright (c) 2024-2026 Telemetri Data Indonesia. All rights reserved.
-package flare
+package flare_test
 
 import (
 	"context"
+	"github.com/telemetryflow/telemetryflow-agent/internal/flare"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -35,13 +36,13 @@ func hostPort(t *testing.T, rawURL string) (string, int) {
 
 // newSW builds a section writer rooted in a fresh temp dir and returns it with
 // a reader for a produced file.
-func newSW(t *testing.T, b *Builder, name string) (*sectionWriter, string) {
+func newSW(t *testing.T, b *flare.Builder, name string) (*flare.SectionWriterForTest, string) {
 	t.Helper()
 	staging := t.TempDir()
-	man := newManifest("v", "c", "p", "h", "", RedactStrict, "", time.Now())
-	sw, err := newSectionWriter(staging, name, b.rd, man)
+	man := flare.NewManifestForTest("v", "c", "p", "h", "", flare.RedactStrict, "", time.Now())
+	sw, err := flare.NewSectionWriterForTest(staging, name, b.RedactorForTest(), man)
 	if err != nil {
-		t.Fatalf("newSectionWriter: %v", err)
+		t.Fatalf("flare.NewSectionWriterForTest: %v", err)
 	}
 	return sw, staging
 }
@@ -69,10 +70,10 @@ func TestCollectHealth(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.AgentAPI.Enabled = true
 	cfg.AgentAPI.Port = port
-	b := NewBuilder(cfg, zap.NewNop(), WithLocalHost(host), WithHTTPClient(ts.Client()))
+	b := flare.NewBuilder(cfg, zap.NewNop(), flare.WithLocalHost(host), flare.WithHTTPClient(ts.Client()))
 
 	sw, staging := newSW(t, b, "health")
-	if err := b.collectHealth(context.Background(), sw); err != nil {
+	if err := b.CollectHealthForTest(context.Background(), sw); err != nil {
 		t.Fatalf("collectHealth: %v", err)
 	}
 	body := readFileOrEmpty(t, staging, "health/healthz.body.json")
@@ -87,15 +88,15 @@ func TestCollectHealth(t *testing.T) {
 
 func TestCollectHealth_DisabledNotes(t *testing.T) {
 	cfg := &config.Config{} // AgentAPI disabled
-	b := NewBuilder(cfg, zap.NewNop())
+	b := flare.NewBuilder(cfg, zap.NewNop())
 	sw, staging := newSW(t, b, "health")
-	if err := b.collectHealth(context.Background(), sw); err != nil {
+	if err := b.CollectHealthForTest(context.Background(), sw); err != nil {
 		t.Fatalf("collectHealth: %v", err)
 	}
 	if body := readFileOrEmpty(t, staging, "health/healthz.body.json"); body != "" {
 		t.Errorf("expected no body when API disabled, got %q", body)
 	}
-	if len(sw.notes) == 0 {
+	if len(sw.Notes()) == 0 {
 		t.Error("expected a note explaining the API is disabled")
 	}
 }
@@ -113,10 +114,10 @@ func TestCollectSelfMetrics_Scrubbed(t *testing.T) {
 	cfg.PrometheusServer.Enabled = true
 	cfg.PrometheusServer.Port = port
 	cfg.PrometheusServer.Path = "/metrics"
-	b := NewBuilder(cfg, zap.NewNop(), WithLocalHost(host), WithHTTPClient(ts.Client()))
+	b := flare.NewBuilder(cfg, zap.NewNop(), flare.WithLocalHost(host), flare.WithHTTPClient(ts.Client()))
 
 	sw, staging := newSW(t, b, "selfstat")
-	if err := b.collectSelfMetrics(context.Background(), sw); err != nil {
+	if err := b.CollectSelfMetricsForTest(context.Background(), sw); err != nil {
 		t.Fatalf("collectSelfMetrics: %v", err)
 	}
 	out := readFileOrEmpty(t, staging, "selfstat/self-metrics.prom")
@@ -137,10 +138,10 @@ func TestCollectConnectivity(t *testing.T) {
 
 	cfg := &config.Config{}
 	cfg.TelemetryFlow.Endpoint = ts.URL // http://127.0.0.1:port
-	b := NewBuilder(cfg, zap.NewNop())
+	b := flare.NewBuilder(cfg, zap.NewNop())
 
 	sw, staging := newSW(t, b, "connectivity")
-	if err := b.collectConnectivity(context.Background(), sw); err != nil {
+	if err := b.CollectConnectivityForTest(context.Background(), sw); err != nil {
 		t.Fatalf("collectConnectivity: %v", err)
 	}
 	out := readFileOrEmpty(t, staging, "connectivity/endpoint-probe.json")
@@ -153,13 +154,13 @@ func TestCollectConnectivity_UnreachableRecorded(t *testing.T) {
 	cfg := &config.Config{}
 	// Reserved TEST-NET-1 address, should fail fast to connect.
 	cfg.TelemetryFlow.Endpoint = "http://192.0.2.1:65000"
-	b := NewBuilder(cfg, zap.NewNop(), WithHTTPClient(&http.Client{Timeout: 2 * time.Second}))
+	b := flare.NewBuilder(cfg, zap.NewNop(), flare.WithHTTPClient(&http.Client{Timeout: 2 * time.Second}))
 
 	sw, staging := newSW(t, b, "connectivity")
 	// Bound the probe so the reserved-address dial cannot hang the test.
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	if err := b.collectConnectivity(ctx, sw); err != nil {
+	if err := b.CollectConnectivityForTest(ctx, sw); err != nil {
 		t.Fatalf("collectConnectivity: %v", err)
 	}
 	out := readFileOrEmpty(t, staging, "connectivity/endpoint-probe.json")

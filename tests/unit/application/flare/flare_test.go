@@ -3,12 +3,13 @@
 //
 // TelemetryFlow Agent - AI-Powered Observability & Incident Response Management (IRM) Platform
 // Copyright (c) 2024-2026 Telemetri Data Indonesia. All rights reserved.
-package flare
+package flare_test
 
 import (
 	"archive/zip"
 	"context"
 	"encoding/json"
+	"github.com/telemetryflow/telemetryflow-agent/internal/flare"
 	"io"
 	"os"
 	"path/filepath"
@@ -95,10 +96,10 @@ func TestBuildEndToEnd(t *testing.T) {
 	cfg := loadConfig(t, cfgPath)
 
 	outPath := filepath.Join(dir, "flare.zip")
-	b := NewBuilder(cfg, zap.NewNop(),
-		WithConfigFile(cfgPath),
-		WithIncident("INC-1"),
-		WithClock(func() time.Time { return time.Unix(1700000000, 0).UTC() }),
+	b := flare.NewBuilder(cfg, zap.NewNop(),
+		flare.WithConfigFile(cfgPath),
+		flare.WithIncident("INC-1"),
+		flare.WithClock(func() time.Time { return time.Unix(1700000000, 0).UTC() }),
 	)
 	res, err := b.Build(context.Background(), outPath)
 	if err != nil {
@@ -137,7 +138,7 @@ func TestBuildEndToEnd(t *testing.T) {
 	}
 
 	// Manifest sane and gate passed.
-	var man Manifest
+	var man flare.Manifest
 	if err := json.Unmarshal(files["manifest.json"], &man); err != nil {
 		t.Fatalf("parse manifest: %v", err)
 	}
@@ -151,7 +152,7 @@ func TestBuildEndToEnd(t *testing.T) {
 		t.Error("manifest totals.files is zero")
 	}
 	// Config capture actually redacted something.
-	if !strings.Contains(string(files["config/config.redacted.yaml"]), redactedToken) {
+	if !strings.Contains(string(files["config/config.redacted.yaml"]), flare.RedactedTokenForTest) {
 		t.Error("config.redacted.yaml has no redactions")
 	}
 	// Buffer state reflects the one segment we wrote.
@@ -166,9 +167,9 @@ func TestBuildExcludeAndOptional(t *testing.T) {
 	cfg := loadConfig(t, cfgPath)
 
 	outPath := filepath.Join(dir, "flare.zip")
-	b := NewBuilder(cfg, zap.NewNop(),
-		WithConfigFile(cfgPath),
-		WithExcludes("buffer"),
+	b := flare.NewBuilder(cfg, zap.NewNop(),
+		flare.WithConfigFile(cfgPath),
+		flare.WithExcludes("buffer"),
 		// pprof is optional and NOT included -> must be absent
 	)
 	if _, err := b.Build(context.Background(), outPath); err != nil {
@@ -188,7 +189,7 @@ func TestBuildExcludeAndOptional(t *testing.T) {
 // TestGateFailClosed verifies the final gate aborts (no archive) when a
 // secret-shaped value survives into the staging tree.
 func TestGateFailClosed(t *testing.T) {
-	b := NewBuilder(nil, zap.NewNop())
+	b := flare.NewBuilder(nil, zap.NewNop())
 	staging := t.TempDir()
 	// Simulate a section that wrote an un-redacted secret directly to disk.
 	leakDir := filepath.Join(staging, "health")
@@ -198,10 +199,10 @@ func TestGateFailClosed(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(leakDir, "body.json"), []byte(`{"key":"tfs_leakedsecretvalue123"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	man := newManifest("v", "c", "p", "h", "", RedactStrict, "", time.Now())
-	man.add(FileEntry{Path: "health/body.json", Scanned: true})
+	man := flare.NewManifestForTest("v", "c", "p", "h", "", flare.RedactStrict, "", time.Now())
+	man.AddFileForTest(flare.FileEntry{Path: "health/body.json", Scanned: true})
 
-	gate, err := b.runGate(staging, man)
+	gate, err := b.RunGateForTest(staging, man)
 	if err == nil {
 		t.Fatal("expected gate failure, got nil error")
 	}
@@ -227,7 +228,7 @@ func TestBuildAbortsWhenGateFails(t *testing.T) {
 	cfgPath, _ := writeSampleConfig(t, dir)
 	cfg := loadConfig(t, cfgPath)
 	out := filepath.Join(dir, "ok.zip")
-	if _, err := NewBuilder(cfg, zap.NewNop(), WithConfigFile(cfgPath)).Build(context.Background(), out); err != nil {
+	if _, err := flare.NewBuilder(cfg, zap.NewNop(), flare.WithConfigFile(cfgPath)).Build(context.Background(), out); err != nil {
 		t.Fatalf("clean build should succeed: %v", err)
 	}
 	if _, err := os.Stat(out); err != nil {
