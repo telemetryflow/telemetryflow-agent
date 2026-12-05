@@ -50,10 +50,10 @@ telemetryflow:
   #   http: full HTTP base URL (e.g., http://tfo-backend:3000/api/v2)
   # Used for OTLP export (metrics/traces/logs) and as a fallback for backend API
   # calls when backend_endpoint is not set.
-  endpoint: "${TELEMETRYFLOW_ENDPOINT:-http://localhost:4317}"
+  endpoint: "${TELEMETRYFLOW_ENDPOINT:-https://api.telemetryflow.id:4317}"
   # TFO Platform backend API URL — used for heartbeat, QAN export, and other
   # REST API calls. When empty, falls back to endpoint above.
-  backend_endpoint: "${TELEMETRYFLOW_BACKEND_ENDPOINT:-http://localhost:3000/api/v2}"
+  backend_endpoint: "${TELEMETRYFLOW_BACKEND_ENDPOINT:-https://api.telemetryflow.id/api/v2}"
   # Protocol: grpc (OTLP native) or http (REST + OTLP/HTTP)
   protocol: "${TELEMETRYFLOW_PROTOCOL:-grpc}"
   # TLS settings for backend connection

@@ -36,7 +36,7 @@ func TestDefaultConfig(t *testing.T) {
 
 		require.NotNil(t, cfg)
 		// Check TelemetryFlow config
-		assert.Equal(t, "localhost:4317", cfg.TelemetryFlow.Endpoint)
+		assert.Equal(t, "api.telemetryflow.id:4317", cfg.TelemetryFlow.Endpoint)
 		assert.Equal(t, "grpc", cfg.TelemetryFlow.Protocol)
 		assert.Equal(t, 60*time.Second, cfg.Heartbeat.Interval)
 		assert.True(t, cfg.Collector.System.Enabled)
@@ -84,7 +84,7 @@ func TestDefaultConfig(t *testing.T) {
 	t.Run("should have valid TelemetryFlow defaults", func(t *testing.T) {
 		cfg := config.DefaultConfig()
 
-		assert.Equal(t, "localhost:4317", cfg.TelemetryFlow.Endpoint)
+		assert.Equal(t, "api.telemetryflow.id:4317", cfg.TelemetryFlow.Endpoint)
 		assert.Equal(t, "grpc", cfg.TelemetryFlow.Protocol)
 		assert.Equal(t, 30*time.Second, cfg.TelemetryFlow.Timeout)
 		assert.True(t, cfg.TelemetryFlow.TLS.Enabled)
@@ -166,7 +166,7 @@ func TestConfigHelpers(t *testing.T) {
 	t.Run("should return TelemetryFlow endpoint", func(t *testing.T) {
 		cfg := config.DefaultConfig()
 
-		assert.Equal(t, "http://localhost:4317", cfg.GetEffectiveEndpoint())
+		assert.Equal(t, "https://api.telemetryflow.id:4317", cfg.GetEffectiveEndpoint())
 	})
 
 	t.Run("should return TelemetryFlow API key ID", func(t *testing.T) {
@@ -192,7 +192,7 @@ func TestConfigHelpers(t *testing.T) {
 		cfg := config.DefaultConfig()
 		cfg.TelemetryFlow.BackendEndpoint = ""
 		cfg.TelemetryFlow.Endpoint = "localhost:4317"
-		assert.Equal(t, "http://localhost:4317", cfg.GetBackendEndpoint())
+		assert.Equal(t, "https://localhost:4317", cfg.GetBackendEndpoint())
 	})
 
 	t.Run("GetBackendEndpoint should fall back to API endpoint", func(t *testing.T) {
@@ -203,10 +203,10 @@ func TestConfigHelpers(t *testing.T) {
 		assert.Equal(t, "http://legacy:8080", cfg.GetBackendEndpoint())
 	})
 
-	t.Run("GetBackendEndpoint should prepend http:// to bare host:port", func(t *testing.T) {
+	t.Run("GetBackendEndpoint should prepend https:// to bare host:port", func(t *testing.T) {
 		cfg := config.DefaultConfig()
 		cfg.TelemetryFlow.BackendEndpoint = "localhost:3000"
-		assert.Equal(t, "http://localhost:3000", cfg.GetBackendEndpoint())
+		assert.Equal(t, "https://localhost:3000", cfg.GetBackendEndpoint())
 	})
 
 	t.Run("GetBackendEndpoint should preserve https:// scheme", func(t *testing.T) {
@@ -348,7 +348,7 @@ func TestLoaderLoad(t *testing.T) {
 		require.NotNil(t, cfg)
 
 		// Should have default TelemetryFlow endpoint
-		assert.Equal(t, "localhost:4317", cfg.TelemetryFlow.Endpoint)
+		assert.Equal(t, "api.telemetryflow.id:4317", cfg.TelemetryFlow.Endpoint)
 		assert.Equal(t, "grpc", cfg.TelemetryFlow.Protocol)
 	})
 

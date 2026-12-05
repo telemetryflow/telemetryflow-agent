@@ -57,7 +57,7 @@ func TestLoadDefaultsWhenNoFileFound(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, cfg)
 
-	assert.Equal(t, "localhost:4317", cfg.TelemetryFlow.Endpoint)
+	assert.Equal(t, "api.telemetryflow.id:4317", cfg.TelemetryFlow.Endpoint)
 	assert.Equal(t, "grpc", cfg.TelemetryFlow.Protocol)
 	// Hostname is auto-detected when empty.
 	assert.NotEmpty(t, cfg.Agent.Hostname)
@@ -199,7 +199,7 @@ func TestDefaultConfig(t *testing.T) {
 	cfg := config.DefaultConfig()
 	require.NotNil(t, cfg)
 	assert.NoError(t, cfg.Validate())
-	assert.Equal(t, "localhost:4317", cfg.TelemetryFlow.Endpoint)
+	assert.Equal(t, "api.telemetryflow.id:4317", cfg.TelemetryFlow.Endpoint)
 }
 
 func TestDurationHelpers(t *testing.T) {
@@ -265,14 +265,14 @@ func TestGetEffectiveEndpoint(t *testing.T) {
 	t.Run("prefers api endpoint", func(t *testing.T) {
 		c := config.DefaultConfig()
 		c.API.Endpoint = "api-host:8080" //nolint:staticcheck // exercises deprecated API field kept for backward compat
-		assert.Equal(t, "http://api-host:8080", c.GetEffectiveEndpoint())
+		assert.Equal(t, "https://api-host:8080", c.GetEffectiveEndpoint())
 	})
 
 	t.Run("falls back to telemetryflow endpoint", func(t *testing.T) {
 		c := config.DefaultConfig()
 		c.API.Endpoint = "" //nolint:staticcheck // exercises deprecated API field kept for backward compat
 		c.TelemetryFlow.Endpoint = "tf-host:4317"
-		assert.Equal(t, "http://tf-host:4317", c.GetEffectiveEndpoint())
+		assert.Equal(t, "https://tf-host:4317", c.GetEffectiveEndpoint())
 	})
 
 	t.Run("keeps existing scheme", func(t *testing.T) {
@@ -293,14 +293,14 @@ func TestGetBackendEndpoint(t *testing.T) {
 	t.Run("prefers backend endpoint", func(t *testing.T) {
 		c := config.DefaultConfig()
 		c.TelemetryFlow.BackendEndpoint = "backend:9000"
-		assert.Equal(t, "http://backend:9000", c.GetBackendEndpoint())
+		assert.Equal(t, "https://backend:9000", c.GetBackendEndpoint())
 	})
 
 	t.Run("falls back to telemetryflow endpoint", func(t *testing.T) {
 		c := config.DefaultConfig()
 		c.TelemetryFlow.BackendEndpoint = ""
 		c.TelemetryFlow.Endpoint = "tf:4317"
-		assert.Equal(t, "http://tf:4317", c.GetBackendEndpoint())
+		assert.Equal(t, "https://tf:4317", c.GetBackendEndpoint())
 	})
 
 	t.Run("falls back to api endpoint", func(t *testing.T) {

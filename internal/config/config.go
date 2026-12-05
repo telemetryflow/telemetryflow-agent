@@ -2743,7 +2743,11 @@ type RelabelConfig struct {
 func DefaultConfig() *Config {
 	return &Config{
 		TelemetryFlow: TelemetryFlowConfig{
-			Endpoint: "localhost:4317",
+			// Secure-by-default: native-gRPC collector endpoint on :4317 over TLS.
+			// grpc is the default protocol; TLS is enabled and certificate
+			// verification is on (SkipVerify stays false). Override via
+			// TELEMETRYFLOW_ENDPOINT / TELEMETRYFLOW_PROTOCOL as needed.
+			Endpoint: "api.telemetryflow.id:4317",
 			Protocol: "grpc",
 			Timeout:  30 * time.Second,
 			TLS: TLSConfig{
@@ -3560,14 +3564,15 @@ func (c *Config) Validate() error {
 
 // GetEffectiveEndpoint returns the API endpoint as a full URL.
 // Prefers api.endpoint (backend API) when explicitly set, falls back to telemetryflow.endpoint (collector).
-// If the endpoint is configured as bare host:port (no scheme), http:// is prepended.
+// If the endpoint is configured as bare host:port (no scheme), https:// is prepended
+// (secure-by-default). An explicit http:// scheme is preserved for local/dev use.
 func (c *Config) GetEffectiveEndpoint() string {
 	ep := c.API.Endpoint
 	if ep == "" {
 		ep = c.TelemetryFlow.Endpoint
 	}
 	if ep != "" && !strings.HasPrefix(ep, "http://") && !strings.HasPrefix(ep, "https://") {
-		ep = "http://" + ep
+		ep = "https://" + ep
 	}
 	return ep
 }
@@ -3575,6 +3580,8 @@ func (c *Config) GetEffectiveEndpoint() string {
 // GetBackendEndpoint returns the platform backend API URL.
 // Prefers telemetryflow.backend_endpoint, falls back to telemetryflow.endpoint,
 // then api.endpoint. Ensures the returned value has an http:// or https:// scheme.
+// When the configured value is a bare host:port (no scheme), https:// is prepended
+// (secure-by-default). An explicit http:// scheme is preserved for local/dev use.
 func (c *Config) GetBackendEndpoint() string {
 	ep := c.TelemetryFlow.BackendEndpoint
 	if ep == "" {
@@ -3584,7 +3591,7 @@ func (c *Config) GetBackendEndpoint() string {
 		ep = c.API.Endpoint
 	}
 	if ep != "" && !strings.HasPrefix(ep, "http://") && !strings.HasPrefix(ep, "https://") {
-		ep = "http://" + ep
+		ep = "https://" + ep
 	}
 	return ep
 }
@@ -3656,9 +3663,15 @@ func (c *Config) GetMetricsEndpointPath() string {
 }
 
 // GetOTLPEndpoint resolves the final OTLP host, path, and TLS setting for a signal.
-// When the per-signal endpoint override is a full URL (e.g. "http://tfo-collector:4318/v1/metrics"),
+// When the per-signal endpoint override is a full URL (e.g. "https://tfo-collector:4317/v2/metrics"),
 // it parses the URL and returns host:port and path from it.
 // Otherwise, it strips the scheme/path from the base endpoint and uses the default version path.
+//
+// TLS is derived consistently across both branches: it is on whenever
+// telemetryflow.tls.enabled is true, and an https:// override can only upgrade
+// (never downgrade) that decision. This guarantees the secure grpc+TLS default
+// performs a real TLS handshake, and that an http:// per-signal override cannot
+// silently drop a TLS-enabled agent back to plaintext.
 func (c *Config) GetOTLPEndpoint(signalType string) (host, path string, useTLS bool) {
 	override := ""
 	switch signalType {
@@ -3679,11 +3692,13 @@ func (c *Config) GetOTLPEndpoint(signalType string) (host, path string, useTLS b
 		}
 	}
 
-	// If override is a full URL, parse it into host + path
+	// If override is a full URL, parse it into host + path. TLS stays on whenever
+	// the agent-level tls.enabled is set; an https:// scheme can only upgrade it.
+	// An http:// override must not downgrade a TLS-enabled agent to plaintext.
 	if override != "" && (strings.HasPrefix(override, "http://") || strings.HasPrefix(override, "https://")) {
 		u, err := url.Parse(override)
 		if err == nil && u.Host != "" {
-			return u.Host, u.Path, u.Scheme == "https"
+			return u.Host, u.Path, u.Scheme == "https" || c.GetEffectiveTLSConfig().Enabled
 		}
 	}
 

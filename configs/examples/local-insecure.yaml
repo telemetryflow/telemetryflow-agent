@@ -1,0 +1,42 @@
+# =============================================================================
+# TelemetryFlow Agent — LOCAL DEV / TEST ONLY (INSECURE TRANSPORT)
+# -----------------------------------------------------------------------------
+# !!  NEVER USE THIS IN PRODUCTION  !!
+#
+# This example disables TLS certificate verification (tls.skip_verify: true) so
+# the agent can talk to a collector presenting a self-signed / untrusted cert on
+# a developer workstation or in CI. skip_verify disables hostname AND CA chain
+# validation entirely, which exposes the telemetry stream (including the API key
+# sent via gRPC metadata) to man-in-the-middle interception. Use it ONLY against
+# an endpoint you fully control on a trusted/loopback network.
+#
+# The shipped defaults (configs/tfo-agent.yaml) are secure: tls.enabled: true,
+# tls.skip_verify: false, protocol: grpc on :4317. Do not copy the values below
+# into the production config.
+#
+# Equivalent env override (no file needed):
+#   TELEMETRYFLOW_TLS_ENABLED=true
+#   TELEMETRYFLOW_TLS_SKIP_VERIFY=true   # DEV/TEST ONLY
+# =============================================================================
+
+telemetryflow:
+  api_key_id: "${TELEMETRYFLOW_API_KEY_ID}"
+  api_key_secret: "${TELEMETRYFLOW_API_KEY_SECRET}"
+
+  # Local collector, native gRPC on 4317.
+  endpoint: "${TELEMETRYFLOW_ENDPOINT:-https://localhost:4317}"
+  backend_endpoint: "${TELEMETRYFLOW_BACKEND_ENDPOINT:-https://localhost:3000/api/v2}"
+  protocol: "${TELEMETRYFLOW_PROTOCOL:-grpc}"
+
+  tls:
+    enabled: true
+    # DEV/TEST ONLY — skip certificate verification for self-signed local certs.
+    # NEVER set true in production.
+    skip_verify: true
+    # ca_file: /path/to/dev-ca.crt   # preferred over skip_verify when available
+
+  timeout: 30s
+
+logging:
+  level: debug
+  format: text

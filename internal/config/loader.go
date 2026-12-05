@@ -465,6 +465,13 @@ func (l *Loader) bindEnvVars(v *viper.Viper) {
 		"telemetryflow.protocol":         "TELEMETRYFLOW_PROTOCOL",
 		"telemetryflow.api_key_id":       "TELEMETRYFLOW_API_KEY_ID",
 		"telemetryflow.api_key_secret":   "TELEMETRYFLOW_API_KEY_SECRET",
+		// TLS. Defaults stay secure (tls.enabled=true, skip_verify=false in
+		// DefaultConfig). These bindings make the documented override keys
+		// actually take effect: TELEMETRYFLOW_TLS_ENABLED and
+		// TELEMETRYFLOW_TLS_SKIP_VERIFY. skip_verify=true is INSECURE and is
+		// only intended for dev/test against self-signed certs.
+		"telemetryflow.tls.enabled":     "TELEMETRYFLOW_TLS_ENABLED",
+		"telemetryflow.tls.skip_verify": "TELEMETRYFLOW_TLS_SKIP_VERIFY",
 
 		// Agent
 		"agent.id":           "TELEMETRYFLOW_ID",

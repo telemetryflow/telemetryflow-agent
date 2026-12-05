@@ -26,18 +26,25 @@ telemetryflow:
   api_key_id: "${TELEMETRYFLOW_API_KEY_ID}"
   api_key_secret: "${TELEMETRYFLOW_API_KEY_SECRET}"
 
-  # OTLP ingestion endpoint — agent appends /v2/{metrics,traces,logs}
-  endpoint: "${TELEMETRYFLOW_ENDPOINT:-http://localhost:4318}"
+  # OTLP export endpoint. For the default protocol: grpc this MUST be the
+  # collector's native-gRPC endpoint on port 4317 (TLS). For protocol: http use
+  # the OTLP/HTTP endpoint on 4318. Agent appends /v2/{metrics,traces,logs}.
+  endpoint: "${TELEMETRYFLOW_ENDPOINT:-https://api.telemetryflow.id:4317}"
 
   # Backend REST API (heartbeat, agent registration) — must include /api/v2
-  backend_endpoint: "${TELEMETRYFLOW_BACKEND_ENDPOINT:-http://localhost:3000/api/v2}"
+  backend_endpoint: "${TELEMETRYFLOW_BACKEND_ENDPOINT:-https://api.telemetryflow.id/api/v2}"
 
-  # Protocol: grpc or http (lowercase only — validation is case-sensitive)
-  protocol: "${TELEMETRYFLOW_PROTOCOL:-http}"
+  # Protocol: grpc or http (lowercase only — validation is case-sensitive).
+  # grpc (default) dials the native-gRPC collector endpoint on :4317 over TLS.
+  protocol: "${TELEMETRYFLOW_PROTOCOL:-grpc}"
 
   tls:
-    enabled: false
-    skip_verify: true
+    # Secure-by-default: TLS on, certificate verification on.
+    enabled: true
+    # skip_verify disables TLS certificate verification (INSECURE — dev/test
+    # against self-signed certs only; never in production). Can also be set via
+    # env: TELEMETRYFLOW_TLS_SKIP_VERIFY=true (see configs/examples/local-insecure.yaml).
+    skip_verify: false
     # ca_file: /path/to/ca.crt
 
   timeout: 30s
