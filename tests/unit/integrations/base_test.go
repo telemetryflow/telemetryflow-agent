@@ -19,6 +19,7 @@
 package integrations_test
 
 import (
+	"net/http"
 	"testing"
 	"time"
 
@@ -27,6 +28,22 @@ import (
 	"github.com/telemetryflow/telemetryflow-agent/internal/integrations"
 	"go.uber.org/zap"
 )
+
+// slowHandlerDelay blocks for d, or returns immediately once the request
+// context is cancelled, whichever comes first.
+//
+// Slow-response mock handlers use it instead of a bare time.Sleep so that
+// httptest.Server.Close() is not held for the full delay after the client
+// under test has already timed out or cancelled the request. A bare sleep
+// keeps the handler goroutine alive for the whole duration, and Close()
+// blocks on in-flight handlers, which adds the full delay to every such
+// test's teardown and pushes the suite toward its timeout.
+func slowHandlerDelay(r *http.Request, d time.Duration) {
+	select {
+	case <-time.After(d):
+	case <-r.Context().Done():
+	}
+}
 
 func TestDataTypeConstants(t *testing.T) {
 	tests := []struct {

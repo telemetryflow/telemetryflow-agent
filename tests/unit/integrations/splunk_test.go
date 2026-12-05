@@ -877,7 +877,7 @@ func TestSplunkSendRequestNetworkErrors(t *testing.T) {
 
 	t.Run("request timeout", func(t *testing.T) {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			time.Sleep(5 * time.Second)
+			slowHandlerDelay(r, 5*time.Second)
 			w.WriteHeader(http.StatusOK)
 		}))
 		defer server.Close()
@@ -905,7 +905,7 @@ func TestSplunkSendRequestNetworkErrors(t *testing.T) {
 
 	t.Run("context cancelled", func(t *testing.T) {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			time.Sleep(5 * time.Second)
+			slowHandlerDelay(r, 5*time.Second)
 			w.WriteHeader(http.StatusOK)
 		}))
 		defer server.Close()

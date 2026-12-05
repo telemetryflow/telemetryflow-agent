@@ -703,7 +703,7 @@ func TestZipkinExporterHealthContextCancellation(t *testing.T) {
 	logger := zap.NewNop()
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		time.Sleep(5 * time.Second)
+		slowHandlerDelay(r, 5*time.Second)
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer server.Close()

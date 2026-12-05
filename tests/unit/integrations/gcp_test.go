@@ -616,7 +616,7 @@ func TestGCPExporterHealthConnectionTimeout(t *testing.T) {
 	// Create mock monitoring endpoint that times out
 	monitoringServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Simulate slow response
-		time.Sleep(5 * time.Second)
+		slowHandlerDelay(r, 5*time.Second)
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer monitoringServer.Close()
@@ -1238,7 +1238,7 @@ func TestGCPExporterExportMetricsTimeout(t *testing.T) {
 	ctx := context.Background()
 
 	slowServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		time.Sleep(5 * time.Second)
+		slowHandlerDelay(r, 5*time.Second)
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer slowServer.Close()

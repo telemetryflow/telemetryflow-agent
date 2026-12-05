@@ -21,12 +21,20 @@ package integrations_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/telemetryflow/telemetryflow-agent/internal/integrations"
 	"go.uber.org/zap"
 )
+
+// snmpTestProbeTimeout keeps SNMP polls against the unreachable loopback test
+// targets short. These tests assert payload construction and graceful handling
+// of devices that never answer, not real SNMP timing, so the production default
+// (10s timeout x 3 retries per target) would only add dead wall-clock and push
+// the package toward its test timeout. Retries are disabled for the same reason.
+const snmpTestProbeTimeout = 200 * time.Millisecond
 
 // SNMP Exporter Tests
 func TestNewSNMPExporter(t *testing.T) {
@@ -380,6 +388,8 @@ func TestSNMPExporterCollectMetrics(t *testing.T) {
 			Port:      161,
 			Community: "public",
 			Version:   "2c",
+			Timeout:   snmpTestProbeTimeout,
+			Retries:   0,
 		}
 
 		exporter := integrations.NewSNMPExporter(config, logger)
@@ -413,6 +423,8 @@ func TestSNMPExporterCollectMetrics(t *testing.T) {
 			Port:      161,
 			Community: "public",
 			Version:   "2c",
+			Timeout:   snmpTestProbeTimeout,
+			Retries:   0,
 		}
 
 		exporter := integrations.NewSNMPExporter(config, logger)
@@ -450,6 +462,8 @@ func TestSNMPExporterCollectMetrics(t *testing.T) {
 			Port:      161,
 			Community: "public",
 			Version:   "2c",
+			Timeout:   snmpTestProbeTimeout,
+			Retries:   0,
 			Labels: map[string]string{
 				"environment": "test",
 				"team":        "network",
@@ -512,6 +526,8 @@ func TestSNMPExporterCollectMetrics(t *testing.T) {
 			},
 			Port:          161,
 			Version:       "3",
+			Timeout:       snmpTestProbeTimeout,
+			Retries:       0,
 			Username:      "admin",
 			SecurityLevel: "authPriv",
 			AuthProtocol:  "SHA",
@@ -550,6 +566,8 @@ func TestSNMPExporterExport(t *testing.T) {
 			Port:      161,
 			Community: "public",
 			Version:   "2c",
+			Timeout:   snmpTestProbeTimeout,
+			Retries:   0,
 		}
 
 		exporter := integrations.NewSNMPExporter(config, logger)
@@ -591,6 +609,8 @@ func TestSNMPExporterExport(t *testing.T) {
 			Port:      161,
 			Community: "public",
 			Version:   "2c",
+			Timeout:   snmpTestProbeTimeout,
+			Retries:   0,
 		}
 
 		exporter := integrations.NewSNMPExporter(config, logger)
@@ -628,6 +648,8 @@ func TestSNMPExporterExport(t *testing.T) {
 			Port:      161,
 			Community: "public",
 			Version:   "2c",
+			Timeout:   snmpTestProbeTimeout,
+			Retries:   0,
 		}
 
 		exporter := integrations.NewSNMPExporter(config, logger)
@@ -659,6 +681,8 @@ func TestSNMPExporterExport(t *testing.T) {
 			Port:      161,
 			Community: "public",
 			Version:   "2c",
+			Timeout:   snmpTestProbeTimeout,
+			Retries:   0,
 		}
 
 		exporter := integrations.NewSNMPExporter(config, logger)
