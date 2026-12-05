@@ -13,6 +13,7 @@
 package flare
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -237,9 +238,15 @@ func (r *Redactor) Scan(b []byte) []string {
 	return hits
 }
 
+// ErrGate marks a fail-closed redaction-gate abort. Callers that build flares
+// programmatically (e.g. crash-loop auto-flare) can test for it with
+// errors.Is(err, flare.ErrGate) to count gate failures distinctly.
+var ErrGate = errors.New("flare redaction gate failed")
+
 // redactError summarises a gate failure without leaking any offending value.
-// findings are "path: pattern[,pattern]" strings — pattern names only.
+// findings are "path: pattern[,pattern]" strings — pattern names only. It wraps
+// ErrGate so callers can classify it.
 func redactError(findings []string) error {
-	return fmt.Errorf("flare aborted: redaction gate found secret-shaped content in %d file(s): %s; no archive written",
-		len(findings), strings.Join(findings, "; "))
+	return fmt.Errorf("%w: secret-shaped content in %d file(s): %s; no archive written",
+		ErrGate, len(findings), strings.Join(findings, "; "))
 }

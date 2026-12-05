@@ -48,9 +48,35 @@ supervisor:
     backoff_max: 60s
     backoff_multiplier: 2.0
     restart_on_config_change: true
+  auto_flare:
+    enabled: false # Opt-in: auto-capture a redacted flare on crash-loop
+    failure_threshold: 5 # Per-collector FailureCount that triggers a capture
+    min_interval: 15m # Rate limit between captures
+    max_retained: 5 # Archives kept on disk (oldest pruned)
+    output_dir: "" # Default: <os-temp>/tfo-agent-flares
 ```
 
 When `supervisor.enabled: false`, the agent uses the legacy static collector initialization path with no additional memory or goroutines.
+
+### Crash-loop auto-flare
+
+When `supervisor.auto_flare.enabled: true`, a background monitor polls collector
+states and auto-captures a redacted diagnostic flare (see
+[FLARE.md](FLARE.md)) once any collector's `FailureCount` reaches
+`failure_threshold`. It is strictly opt-in — auto-capture writes bundles to disk
+— and bounded on two axes:
+
+- **Rate limit** — at most one capture per `min_interval`. The window is consumed
+  _before_ the build starts, so a failing or slow build cannot cause a per-tick
+  retry storm.
+- **Disk bound** — only the newest `max_retained` `tfo-agent-autoflare-*.zip`
+  archives under `output_dir` are kept; older ones are pruned after each capture.
+
+Each flare runs through the same fail-closed redaction gate as `tfo-agent flare`,
+so a gate failure writes **no** archive. Activity is observable via the
+`flare.auto_built`, `flare.auto_bytes`, `flare.auto_redactions`,
+`flare.auto_gate_failures` and `flare.auto_errors` self-metrics. The monitor runs
+only in supervisor mode (it needs collector states).
 
 ## CollectorFSM State Machine
 

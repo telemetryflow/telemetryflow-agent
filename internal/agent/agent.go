@@ -30,6 +30,7 @@ import (
 	"go.uber.org/zap"
 
 	agentapi "github.com/telemetryflow/telemetryflow-agent/internal/api"
+	"github.com/telemetryflow/telemetryflow-agent/internal/autoflare"
 	"github.com/telemetryflow/telemetryflow-agent/internal/buffer"
 	"github.com/telemetryflow/telemetryflow-agent/internal/collector"
 	apachecollector "github.com/telemetryflow/telemetryflow-agent/internal/collector/apache"
@@ -80,6 +81,7 @@ import (
 	vaultcollector "github.com/telemetryflow/telemetryflow-agent/internal/collector/vault"
 	"github.com/telemetryflow/telemetryflow-agent/internal/config"
 	"github.com/telemetryflow/telemetryflow-agent/internal/exporter"
+	"github.com/telemetryflow/telemetryflow-agent/internal/flare"
 	"github.com/telemetryflow/telemetryflow-agent/internal/persister"
 	"github.com/telemetryflow/telemetryflow-agent/internal/qan"
 	"github.com/telemetryflow/telemetryflow-agent/internal/receiver/remotewrite"
@@ -1399,6 +1401,12 @@ func (a *Agent) Run(ctx context.Context) error {
 		}
 	}()
 
+	// Start crash-loop auto-flare monitor (opt-in; supervisor only).
+	if a.collectorManager != nil && a.config.Supervisor.AutoFlare.Enabled {
+		monitor := a.newAutoFlareMonitor()
+		go func() { _ = monitor.Run(ctx) }()
+	}
+
 	// Start Kubernetes state sync (no-op if not configured)
 	if a.k8sSync != nil {
 		go func() {
@@ -1904,6 +1912,34 @@ func (a *Agent) CollectorStates() []collector.CollectorStatus {
 		return nil
 	}
 	return a.collectorManager.CollectorStates()
+}
+
+// newAutoFlareMonitor builds the crash-loop auto-flare monitor. The build
+// closure re-reads the live config under lock (it may change on reload) and
+// re-reads the raw config file, so no resolved secret is ever materialized.
+func (a *Agent) newAutoFlareMonitor() *autoflare.Monitor {
+	a.mu.RLock()
+	af := a.config.Supervisor.AutoFlare
+	host := a.config.Agent.Hostname
+	a.mu.RUnlock()
+
+	cfg := autoflare.Config{
+		FailureThreshold: af.FailureThreshold,
+		MinInterval:      af.MinInterval,
+		MaxRetained:      af.MaxRetained,
+		OutputDir:        af.OutputDir,
+	}
+	build := func(ctx context.Context, outPath, incident string) (*flare.Result, error) {
+		a.mu.RLock()
+		cfg := a.config
+		a.mu.RUnlock()
+		b := flare.NewBuilder(cfg, a.logger,
+			flare.WithConfigFile(a.configFile),
+			flare.WithIncident(incident),
+		)
+		return b.Build(ctx, outPath)
+	}
+	return autoflare.New(cfg, a.CollectorStates, build, host, a.logger)
 }
 
 // ConfigFile returns the path to the config file.

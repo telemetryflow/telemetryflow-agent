@@ -3463,6 +3463,33 @@ type SupervisorConfig struct {
 
 	// FSM contains CollectorFSM tuning knobs.
 	FSM CollectorFSMConfig `mapstructure:"fsm"`
+
+	// AutoFlare auto-captures a redacted flare when a collector crash-loops.
+	AutoFlare AutoFlareConfig `mapstructure:"auto_flare"`
+}
+
+// AutoFlareConfig controls crash-loop auto-flare capture (supervisor only).
+// Disabled by default: auto-capture writes diagnostic bundles to disk, so it is
+// strictly opt-in and always disk-bounded.
+type AutoFlareConfig struct {
+	// Enabled turns on crash-loop auto-flare capture.
+	Enabled bool `mapstructure:"enabled"`
+
+	// FailureThreshold is the per-collector FailureCount that triggers a capture
+	// (default 5).
+	FailureThreshold int `mapstructure:"failure_threshold"`
+
+	// MinInterval is the minimum time between auto-flares — a rate limit so a
+	// crash loop cannot spew bundles (default 15m).
+	MinInterval time.Duration `mapstructure:"min_interval"`
+
+	// MaxRetained caps how many auto-flare archives are kept on disk; the oldest
+	// are pruned past this count (default 5).
+	MaxRetained int `mapstructure:"max_retained"`
+
+	// OutputDir is where auto-flare archives are written (default: the OS temp
+	// dir under tfo-agent-flares).
+	OutputDir string `mapstructure:"output_dir"`
 }
 
 // CollectorFSMConfig tunes the per-collector finite state machine.

@@ -68,6 +68,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Reload lifecycle counters on the agent.** `ReloadConfig` (SIGHUP or API) now
   tracks a reload count and last-reload time, surfaced via the diagnostics
   endpoint.
+- **Crash-loop auto-flare (`supervisor.auto_flare`, opt-in, default `false`).** A
+  new `internal/autoflare` monitor (wired into `agent.Run`, supervisor-only)
+  polls collector states and auto-captures a redacted flare when any collector's
+  `FailureCount` crosses `failure_threshold` (default 5). It is rate-limited
+  (`min_interval`, default 15m; the window is consumed before the build to block
+  per-tick retry storms), disk-bounded (`max_retained` newest archives kept under
+  `output_dir`, older pruned), and fail-closed — it reuses the `internal/flare`
+  redaction gate, so a gate failure (`errors.Is(err, flare.ErrGate)`) writes no
+  archive and is counted separately. This completes flare Phase 5.
+- **`flare.auto_*` self-metrics.** `flare.auto_built`, `flare.auto_bytes`,
+  `flare.auto_redactions`, `flare.auto_gate_failures` and `flare.auto_errors`
+  make auto-flare activity observable through `selfstat`.
 
 ### Changed
 
@@ -77,10 +89,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   bundle. Live sections degrade to a manifest note (never a fatal error) when the
   agent API is disabled, unreachable, returns non-200, or is too old to serve an
   endpoint.
-- **`docs/FLARE.md` status corrected to an honest per-phase breakdown** — Phases
-  1, 2, 4 and 6 complete; Phase 3 provisional (IRM upload contract); Phase 5
-  (crash-loop auto-flare, flare self-counters) not started — with each bundle
-  file marked implemented/planned.
+- **`docs/FLARE.md` status updated to an honest per-phase breakdown** — Phases
+  1, 2, 4, 5 and 6 complete; Phase 3 provisional (IRM upload contract) — with
+  each bundle file marked implemented/planned.
 
 ## [1.3.8] - 2026-12-05
 

@@ -1,7 +1,7 @@
 # TelemetryFlow Agent Flare — Design & Plan
 
 - **Version:** 1.4.0
-- **Status:** 🟢 Phases 1, 2, 4 & 6 complete · 🟡 Phase 3 provisional · 🔴 Phase 5 not started. `tfo-agent flare` is available and secret-safe; see §9 for the exact per-phase state.
+- **Status:** 🟢 Phases 1, 2, 4, 5 & 6 complete · 🟡 Phase 3 provisional. `tfo-agent flare` is available and secret-safe; see §9 for the exact per-phase state.
 - **Last Updated:** December 2026
 - **Owner:** TFO-Agent Maintainers
 - **Related:** [TROUBLESHOOTING.md](TROUBLESHOOTING.md) · [CONFIGURATION.md](CONFIGURATION.md) · [COMMANDS.md](COMMANDS.md) · [ARCHITECTURE.md](ARCHITECTURE.md) · [SUPERVISOR.md](SUPERVISOR.md)
@@ -17,12 +17,13 @@
 > profiles); and all of Phase 6 — the authenticated agent diagnostics endpoint
 > (`GET /api/v1/diagnostics`: MemStats, process/uptime, reload lifecycle,
 > heartbeat state, per-exporter selfstat), a non-destructive `selfstat.Snapshot()`,
-> and the opt-in `net/http/pprof` mount (`agent_api.enable_pprof`, behind auth).
-> **Outstanding:** the IRM upload path (§7, §9 Phase 3) is wired but targets a
-> **provisional** platform intake contract (§12); the live CPU profile is omitted
-> by design (it blocks for a sampling window); and crash-loop auto-flare plus
-> flare self-counters (§9 Phase 5) are not started. The design below remains the
-> reference; §4 marks each file ✅ implemented or ⏳ planned.
+> and the opt-in `net/http/pprof` mount (`agent_api.enable_pprof`, behind auth);
+> and all of Phase 5 — opt-in crash-loop auto-flare (`supervisor.auto_flare`,
+> rate-limited and disk-bounded) plus the `flare.auto_*` self-counters.
+> **Outstanding:** only the IRM upload path (§7, §9 Phase 3) is wired but targets
+> a **provisional** platform intake contract (§12); the live CPU profile is
+> omitted by design (it blocks for a sampling window). The design below remains
+> the reference; §4 marks each file ✅ implemented or ⏳ planned.
 
 ---
 
@@ -426,14 +427,30 @@ repo's 80 % coverage gate).
   window (default 30s), which is unsuitable for an on-demand flare. Capture it
   directly with `go tool pprof` against the agent API if needed.
 
-### Phase 5 — Polish 🔴 **NOT STARTED**
+### Phase 5 — Polish 🟢 **DONE**
 
-- Supervisor hook (optional: a flare auto-captured on crash-loop detection, see
-  [SUPERVISOR.md](SUPERVISOR.md)).
-- `flare`'s own `selfstat` counters (flares built, bytes, redactions,
-  gate-failures).
-- Docs: flip this file to _Available_, add a `flare` section to
-  [COMMANDS.md](COMMANDS.md) and a "generate a flare" step to
+- **Crash-loop auto-flare** (`internal/autoflare`, wired in `agent.Run`): an
+  opt-in monitor (`supervisor.auto_flare.enabled`, default **false**) that polls
+  collector states and auto-captures a redacted flare when any collector's
+  `FailureCount` crosses `failure_threshold` (default 5). It is:
+  - **Rate-limited** — at most one capture per `min_interval` (default 15m); the
+    rate-limit window is consumed _before_ the build, so a failing or slow build
+    cannot trigger a per-tick retry storm.
+  - **Disk-bounded** — only the newest `max_retained` archives (default 5) are
+    kept under `output_dir` (default the OS temp dir / `tfo-agent-flares`); older
+    `tfo-agent-autoflare-*.zip` files are pruned after each capture.
+  - **Fail-closed** — it reuses the same `internal/flare` builder and redaction
+    gate, so a gate failure writes **no** archive (counted separately via
+    `errors.Is(err, flare.ErrGate)`).
+  - Supervisor-only: the monitor starts only when a collector manager is present.
+    See [SUPERVISOR.md](SUPERVISOR.md).
+- **`flare` self-counters** (`internal/autoflare`): `flare.auto_built`,
+  `flare.auto_bytes`, `flare.auto_redactions`, `flare.auto_gate_failures`,
+  `flare.auto_errors` — emitted through `selfstat` so auto-flare activity is
+  observable in the agent's own metrics. (Counters live in the long-running
+  agent, not the one-shot CLI.)
+- Docs: this file is _Available_; `flare` is documented in
+  [COMMANDS.md](COMMANDS.md) and a "generate a flare" step is in
   [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
 
 ### Phase 6 — Agent diagnostics endpoint 🟢 **DONE**
@@ -507,8 +524,9 @@ branches. (Platform CI enforces the gate; see [[tfo-agent-coverage]] context.)
    path and fields the agent already sends; `--upload` stays marked provisional
    until the backend implements that controller/table and the contract is
    ratified.
-4. **Crash-loop auto-flare** (Phase 5) — valuable for IRM, but must be rate-
-   limited and disk-bounded so a crash loop can't fill the disk with flares.
+4. **Crash-loop auto-flare** (Phase 5) — ✅ **resolved**: implemented in
+   `internal/autoflare` as an opt-in, rate-limited, disk-bounded monitor so a
+   crash loop can't fill the disk with flares. See §9 Phase 5.
 5. **k8s UX** — `kubectl exec <pod> -- tfo-agent flare` then `kubectl cp`, or a
    platform-initiated collect? Phase 1 supports the former for free.
 
@@ -516,9 +534,10 @@ branches. (Platform CI enforces the gate; see [[tfo-agent-coverage]] context.)
 
 ## 13. Appendix — Example
 
-> Illustrative of the **target** end state (all phases complete). Today's output
-> omits the remaining ⏳ lines in §4 (heartbeat, reload/SIGHUP lifecycle, live
-> heap/CPU pprof) until the Phase 6 remainder lands.
+> Illustrative of the end state. Today's output includes every live section
+> (heartbeat, reload/SIGHUP lifecycle, heap/goroutine pprof when
+> `agent_api.enable_pprof` is set); only the live **CPU** profile is omitted by
+> design (it blocks for a sampling window).
 
 ```console
 $ tfo-agent flare --incident INC-4821 --since 30m
