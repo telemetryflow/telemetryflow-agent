@@ -4,8 +4,9 @@
 # Minimal production config: Fluent Bit for log collection, OTLP/HTTP for
 # telemetry export to the TFO Platform. No other collectors, no integrations.
 #
-# Full reference (all collectors, outputs, integrations):
-#   configs/tfo-agent-full.yaml
+# Full reference (all collectors, outputs, integrations, plus the optional
+# agent_api / supervisor+auto_flare management sections):
+#   configs/tfo-agent.complete.yaml
 # Other minimal starting points:
 #   configs/examples/vm-minimal.yaml   — host metrics (system + node_exporter)
 #   configs/examples/k8s-minimal.yaml  — Kubernetes monitoring

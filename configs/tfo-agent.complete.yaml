@@ -646,6 +646,56 @@ prometheus_server:
   write_timeout: 10s
 
 # =============================================================================
+# Agent API Server - Local Management & Diagnostics HTTP API
+# =============================================================================
+# A small local HTTP API, separate from the Prometheus /metrics server above.
+# Serves /api/v1/health, /api/v1/collectors and /api/v1/diagnostics; every route
+# except health requires the API key. `tfo-agent flare` scrapes these endpoints
+# to build its live sections (runtime, heartbeat, status, pprof).
+# =============================================================================
+agent_api:
+  enabled: false
+  port: 8889
+  # API key required by every non-health route (empty = no auth). Prefer setting
+  # this via TELEMETRYFLOW_AGENT_API_KEY rather than committing it here.
+  api_key: ""
+  # Opt-in net/http/pprof mount (/debug/pprof/*) on this API's own mux, behind
+  # the same API-key auth. Off by default — a heap/goroutine dump is a sensitive
+  # surface. Required for `tfo-agent flare --include pprof` live profile capture.
+  enable_pprof: false
+
+# =============================================================================
+# Supervisor - Per-Collector Lifecycle Management (optional)
+# =============================================================================
+# Opt-in subsystem providing per-collector FSM lifecycle, exponential-backoff
+# retry, runtime config reload (SIGHUP/API), and collector state in the
+# heartbeat. When disabled, the agent uses the legacy static collector path with
+# zero extra overhead. See docs/SUPERVISOR.md.
+# =============================================================================
+supervisor:
+  enabled: false
+  # SIGHUP / API triggers a runtime config reload.
+  hot_reload: false
+  # Include per-collector states in the heartbeat payload.
+  status_report: false
+  fsm:
+    max_start_retries: 5
+    backoff_initial: 5s
+    backoff_max: 5m
+    backoff_multiplier: 2.0
+    restart_on_config_change: true
+  # Crash-loop auto-flare: auto-capture a redacted flare when a collector
+  # crash-loops. Opt-in, rate-limited and disk-bounded (a crash loop can never
+  # fill the disk). Reuses the same fail-closed redaction gate as `tfo-agent
+  # flare`. See docs/SUPERVISOR.md#crash-loop-auto-flare.
+  auto_flare:
+    enabled: false
+    failure_threshold: 5 # per-collector FailureCount that triggers a capture
+    min_interval: 15m # rate limit between captures
+    max_retained: 5 # archives kept on disk (oldest pruned)
+    output_dir: "" # default: <os-temp>/tfo-agent-flares
+
+# =============================================================================
 # Exporter Settings - OTLP Export Configuration
 # =============================================================================
 # The agent supports dual OTLP endpoint versions for compatibility:
