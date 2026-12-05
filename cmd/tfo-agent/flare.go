@@ -104,7 +104,7 @@ func runFlare(cmd *cobra.Command, p flareParams) error {
 	// Startup banner — same as `tfo-agent` / `tfo-agent start`. Human output
 	// only; --json must stay a clean, parseable document.
 	if !p.jsonOut {
-		fmt.Fprint(out, version.Banner())
+		_, _ = fmt.Fprint(out, version.Banner())
 	}
 
 	// Config is optional: a flare is useful precisely when the agent won't
@@ -112,7 +112,7 @@ func runFlare(cmd *cobra.Command, p flareParams) error {
 	cfg, cfgErr := config.NewLoader().Load(cfgFile)
 	if cfgErr != nil {
 		cfg = nil
-		fmt.Fprintf(cmd.ErrOrStderr(), "warning: config did not load (%v); building a degraded flare\n", cfgErr)
+		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: config did not load (%v); building a degraded flare\n", cfgErr)
 	}
 
 	level := flare.RedactStrict
@@ -136,10 +136,10 @@ func runFlare(cmd *cobra.Command, p flareParams) error {
 
 	assumeYes := p.assumeYes || p.jsonOut
 	if !assumeYes {
-		fmt.Fprintf(out, "TelemetryFlow Agent — Flare\n")
-		fmt.Fprintf(out, "  redaction: %s\n  output:    %s\n", level, outPath)
+		_, _ = fmt.Fprintf(out, "TelemetryFlow Agent — Flare\n")
+		_, _ = fmt.Fprintf(out, "  redaction: %s\n  output:    %s\n", level, outPath)
 		if p.incident != "" {
-			fmt.Fprintf(out, "  incident:  %s\n", p.incident)
+			_, _ = fmt.Fprintf(out, "  incident:  %s\n", p.incident)
 		}
 		if !confirm(cmd, "Build this diagnostic bundle?") {
 			return fmt.Errorf("aborted")
@@ -168,7 +168,7 @@ func doUpload(cmd *cobra.Command, cfg *config.Config, result *flare.Result, p fl
 	}
 	backend := cfg.GetBackendEndpoint()
 	if !assumeYes && !confirm(cmd, fmt.Sprintf("Upload %s to %s?", result.Path, backend)) {
-		fmt.Fprintf(cmd.OutOrStdout(), "upload skipped; flare kept locally at %s\n", result.Path)
+		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "upload skipped; flare kept locally at %s\n", result.Path)
 		return nil
 	}
 
@@ -187,7 +187,7 @@ func doUpload(cmd *cobra.Command, cfg *config.Config, result *flare.Result, p fl
 	if ref == "" {
 		ref = "(no reference id returned)"
 	}
-	fmt.Fprintf(cmd.OutOrStdout(), "uploaded to platform IRM: reference=%s\n", ref)
+	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "uploaded to platform IRM: reference=%s\n", ref)
 	return nil
 }
 
@@ -207,11 +207,11 @@ func printResult(out writer, result *flare.Result, jsonOut bool) error {
 		enc.SetIndent("", "  ")
 		return enc.Encode(payload)
 	}
-	fmt.Fprintf(out, "\nFlare written: %s  (%d bytes)\n", result.Path, result.Bytes)
-	fmt.Fprintf(out, "  sha256:      %s\n", result.SHA256)
-	fmt.Fprintf(out, "  files:       %d  (redactions: %d, section errors: %d)\n",
+	_, _ = fmt.Fprintf(out, "\nFlare written: %s  (%d bytes)\n", result.Path, result.Bytes)
+	_, _ = fmt.Fprintf(out, "  sha256:      %s\n", result.SHA256)
+	_, _ = fmt.Fprintf(out, "  files:       %d  (redactions: %d, section errors: %d)\n",
 		result.Manifest.Totals.Files, result.Manifest.Totals.Redactions, result.Manifest.Totals.Errors)
-	fmt.Fprintf(out, "  gate:        %s\n", gateLabel(result.Manifest.Gate.Passed))
+	_, _ = fmt.Fprintf(out, "  gate:        %s\n", gateLabel(result.Manifest.Gate.Passed))
 	return nil
 }
 
@@ -220,7 +220,7 @@ type writer interface{ Write([]byte) (int, error) }
 
 // confirm asks a y/N question on the command's IO.
 func confirm(cmd *cobra.Command, question string) bool {
-	fmt.Fprintf(cmd.OutOrStdout(), "%s [y/N]: ", question)
+	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s [y/N]: ", question)
 	scanner := bufio.NewScanner(cmd.InOrStdin())
 	if !scanner.Scan() {
 		return false
