@@ -410,6 +410,7 @@ func (l *Loader) setDefaults(v *viper.Viper) {
 	v.SetDefault("agent_api.enabled", false)
 	v.SetDefault("agent_api.port", 8889)
 	v.SetDefault("agent_api.api_key", "")
+	v.SetDefault("agent_api.enable_pprof", false)
 
 	// Supervisor (PMM-inspired CollectorManager)
 	v.SetDefault("supervisor.enabled", false)
@@ -420,6 +421,14 @@ func (l *Loader) setDefaults(v *viper.Viper) {
 	v.SetDefault("supervisor.fsm.backoff_max", "5m")
 	v.SetDefault("supervisor.fsm.backoff_multiplier", 2.0)
 	v.SetDefault("supervisor.fsm.restart_on_config_change", true)
+	// Crash-loop auto-flare (opt-in; disk-bounded). Registering defaults here
+	// keeps them overridable via TFOAGENT_SUPERVISOR_AUTO_FLARE_* and in step
+	// with internal/autoflare's own fallback defaults.
+	v.SetDefault("supervisor.auto_flare.enabled", false)
+	v.SetDefault("supervisor.auto_flare.failure_threshold", 5)
+	v.SetDefault("supervisor.auto_flare.min_interval", "15m")
+	v.SetDefault("supervisor.auto_flare.max_retained", 5)
+	v.SetDefault("supervisor.auto_flare.output_dir", "")
 
 	// Exporter
 	v.SetDefault("exporter.otlp.enabled", defaults.Exporter.OTLP.Enabled)

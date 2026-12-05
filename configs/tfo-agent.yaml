@@ -156,6 +156,43 @@ buffer:
   flush_interval: 5s
 
 # -----------------------------------------------------------------------------
+# Agent API — local management & diagnostics HTTP API (optional)
+# -----------------------------------------------------------------------------
+# Serves /api/v1/{health,collectors,diagnostics}; non-health routes require the
+# API key. `tfo-agent flare` scrapes these for its live sections. Full reference:
+# configs/tfo-agent.complete.yaml · docs/CONFIGURATION.md.
+agent_api:
+  enabled: false
+  port: 8889
+  api_key: "${TELEMETRYFLOW_AGENT_API_KEY:-}" # empty = no auth
+  enable_pprof: false # opt-in /debug/pprof mount (sensitive; behind auth)
+
+# -----------------------------------------------------------------------------
+# Supervisor — per-collector lifecycle + crash-loop auto-flare (optional)
+# -----------------------------------------------------------------------------
+# Opt-in FSM supervisor (retry/backoff, hot reload, collector state in the
+# heartbeat). Disabled = legacy static collector path (zero overhead). See
+# docs/SUPERVISOR.md.
+supervisor:
+  enabled: false
+  hot_reload: false
+  status_report: false
+  fsm:
+    max_start_retries: 5
+    backoff_initial: 5s
+    backoff_max: 5m
+    backoff_multiplier: 2.0
+    restart_on_config_change: true
+  # Auto-capture a redacted flare on a collector crash-loop (rate-limited,
+  # disk-bounded, fail-closed redaction gate). See docs/SUPERVISOR.md#crash-loop-auto-flare.
+  auto_flare:
+    enabled: false
+    failure_threshold: 5 # per-collector FailureCount that triggers a capture
+    min_interval: 15m # rate limit between captures
+    max_retained: 5 # archives kept on disk (oldest pruned)
+    output_dir: "" # default: <os-temp>/tfo-agent-flares
+
+# -----------------------------------------------------------------------------
 # Logging
 # -----------------------------------------------------------------------------
 logging:
@@ -163,7 +200,7 @@ logging:
   format: json             # text for console debugging
 
 # =============================================================================
-# Intentionally omitted (defaults apply) — see configs/tfo-agent-full.yaml:
+# Intentionally omitted (defaults apply) — see configs/tfo-agent.complete.yaml:
 #   collectors.*        — system, node_exporter, k8s, docker, DBs, caches…
 #   outputs             — prometheus_remote_write, file, kafka, loki…
 #   qan                 — per-query analytics
