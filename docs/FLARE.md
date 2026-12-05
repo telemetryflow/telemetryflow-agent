@@ -1,30 +1,28 @@
 # TelemetryFlow Agent Flare — Design & Plan
 
 - **Version:** 1.4.0
-- **Status:** 🟢 Phase 1 complete · 🟡 Phases 2, 4 & 6 partial · 🟡 Phase 3 provisional · 🔴 Phase 5 not started. `tfo-agent flare` is available and secret-safe; see §9 for the exact per-phase state.
+- **Status:** 🟢 Phases 1, 2, 4 & 6 complete · 🟡 Phase 3 provisional · 🔴 Phase 5 not started. `tfo-agent flare` is available and secret-safe; see §9 for the exact per-phase state.
 - **Last Updated:** December 2026
 - **Owner:** TFO-Agent Maintainers
 - **Related:** [TROUBLESHOOTING.md](TROUBLESHOOTING.md) · [CONFIGURATION.md](CONFIGURATION.md) · [COMMANDS.md](COMMANDS.md) · [ARCHITECTURE.md](ARCHITECTURE.md) · [SUPERVISOR.md](SUPERVISOR.md)
 
 > **Status update (accurate as of this revision).** `internal/flare` and the
 > `tfo-agent flare` command are implemented and the redaction/fail-closed gate is
-> in force. What is **done**: the full Phase 1 MVP; and from Phase 2, the live
-> `health` scrape (with a normalized `status.json`), the `selfstat`
-> self-metrics scrape, per-collector state (`collectors.json`, authenticated),
-> per-exporter selfstat (`exporters.json`), the `connectivity` probe, a
-> secret-free `integrations/inventory.json`, and the flare's own run log
-> (`metadata/flare.log`); and from Phase 4, `runtime/memstats.json` (Go
-> `runtime.MemStats` + process/uptime). These last two are fed by a new
-> authenticated agent diagnostics endpoint (`GET /api/v1/diagnostics`), the
-> Phase 6 safe subset. What is **not yet built**: `heartbeat.json`, the
-> `status.json` lifecycle fields (reload count, last SIGHUP — the agent core
-> does not track them yet), and live heap/CPU `pprof` (only an opt-in goroutine
-> scrape exists, and only if a pprof handler is mounted) — the remainder of
-> **Phase 6**.
-> The IRM upload path (§7, §9 Phase 3) is wired but targets a **provisional**
-> platform intake contract (§12); crash-loop auto-flare and flare self-counters
-> (§9 Phase 5) are not started. The design below remains the reference; the
-> bundle layout in §4 marks each file ✅ implemented or ⏳ planned.
+> in force. **Done:** the full Phase 1 MVP; all of Phase 2 (the live `health`
+> scrape with a normalized `status.json` carrying reload lifecycle, `selfstat`
+> self-metrics, per-collector `collectors.json`, per-exporter `exporters.json`,
+> the `connectivity` probe, `connectivity/heartbeat.json`, a secret-free
+> `integrations/inventory.json`, and the run log `metadata/flare.log`); all of
+> Phase 4 (`runtime/memstats.json`, and opt-in `pprof/` goroutine + heap
+> profiles); and all of Phase 6 — the authenticated agent diagnostics endpoint
+> (`GET /api/v1/diagnostics`: MemStats, process/uptime, reload lifecycle,
+> heartbeat state, per-exporter selfstat), a non-destructive `selfstat.Snapshot()`,
+> and the opt-in `net/http/pprof` mount (`agent_api.enable_pprof`, behind auth).
+> **Outstanding:** the IRM upload path (§7, §9 Phase 3) is wired but targets a
+> **provisional** platform intake contract (§12); the live CPU profile is omitted
+> by design (it blocks for a sampling window); and crash-loop auto-flare plus
+> flare self-counters (§9 Phase 5) are not started. The design below remains the
+> reference; §4 marks each file ✅ implemented or ⏳ planned.
 
 ---
 
@@ -168,8 +166,8 @@ tfo-agent-flare-web01-20261205T120000Z.zip
 ├── health/
 │   ├── healthz.meta.json         # ✅ GET <agent_api>/api/v1/health — scrape result (status, timing)
 │   ├── healthz.body.json         # ✅ raw health response body
-│   └── status.json               # ✅ normalized: scraped_at, reachable, status_code + merged body.
-│                                 # ⏳ true lifecycle (reload count, last SIGHUP) awaits the Phase 6 remainder
+│   └── status.json               # ✅ normalized: scraped_at, reachable, status_code + merged body
+│                                 #    + lifecycle (reload_count, last_reload) from /api/v1/diagnostics
 ├── selfstat/
 │   ├── self-metrics.prom         # ✅ GET :8888/metrics (agent's own Prometheus metrics)
 │   ├── collectors.json           # ✅ GET <agent_api>/api/v1/collectors (authenticated) — per-collector state
@@ -178,14 +176,14 @@ tfo-agent-flare-web01-20261205T120000Z.zip
 │   └── buffer-state.json         # ✅ disk buffer: path, max_size_mb, used, oldest/newest item age
 ├── connectivity/
 │   ├── endpoint-probe.json       # ✅ DNS + TCP + TLS handshake to the OTLP/backend endpoint
-│   └── heartbeat.json            # ⏳ last heartbeat result, consecutive failures — needs the Phase 6 remainder
+│   └── heartbeat.json            # ✅ last heartbeat result (sent/error/counts) via /api/v1/diagnostics
 ├── integrations/
 │   └── inventory.json            # ✅ enabled collectors/integrations (names + enabled flags only)
-├── pprof/                        # live agent, opt-in via --include pprof
-│   └── goroutines.txt            # ✅ goroutine scrape IF a pprof handler is mounted (usually absent today)
+├── pprof/                        # live agent, opt-in via --include pprof (requires agent_api.enable_pprof)
+│   ├── goroutines.txt            # ✅ goroutine dump
+│   └── heap.pprof                # ✅ heap profile (binary). CPU profile omitted (blocks for a sampling window)
 ├── runtime/
-│   ├── memstats.json             # ✅ runtime.MemStats + process/uptime via GET <agent_api>/api/v1/diagnostics
-│   └── pprof/                    # ⏳ heap/cpu profiles (opt-in) — needs the Phase 6 remainder
+│   └── memstats.json             # ✅ runtime.MemStats + process/uptime via GET <agent_api>/api/v1/diagnostics
 └── host/
     ├── system-info.json          # ✅ OS, kernel, cpu/mem, container/k8s hints (see SYSTEM-INFO.md)
     └── env-allowlist.txt         # ✅ ONLY TFO_* non-secret env keys, values redacted
@@ -394,19 +392,18 @@ repo's 80 % coverage gate).
 - `tfo-agent flare` command with `--output`, `--since`, `--exclude`, `--yes`,
   `--json`. No network, no live-process dependency.
 
-### Phase 2 — Live agent state 🟡 **PARTIAL**
+### Phase 2 — Live agent state 🟢 **DONE**
 
-- ✅ **Done:** `health` scrape (`GET /api/v1/health` on the agent API, default
-  `:8889`) with a normalized `status.json`; `selfstat` self-metrics (`GET :8888/metrics`);
-  per-collector state (`GET /api/v1/collectors`, authenticated with the agent
-  API key id); per-exporter selfstat (`exporters.json`, via the Phase 6
-  diagnostics endpoint); `connectivity` probe (DNS/TCP/TLS); running-vs-stopped
-  graceful degradation (unreachable → manifest note, never a fatal error).
-- ⏳ **Remaining (Phase 6 remainder):** `heartbeat.json` (last heartbeat result,
-  consecutive failures) and the `status.json` lifecycle fields (reload count,
-  last SIGHUP). The agent core does not track heartbeat state or reload/SIGHUP
-  counters over HTTP yet. (Uptime/started are already exposed — see Phase 4's
-  `runtime/memstats.json`.)
+- `health` scrape (`GET /api/v1/health` on the agent API, default `:8889`) with a
+  normalized `status.json` that also carries the reload lifecycle (`reload_count`,
+  `last_reload_unix`) from the diagnostics endpoint.
+- `selfstat` self-metrics (`GET :8888/metrics`); per-collector state
+  (`GET /api/v1/collectors`, authenticated); per-exporter selfstat
+  (`exporters.json`, via the diagnostics endpoint).
+- `connectivity` probe (DNS/TCP/TLS) plus `connectivity/heartbeat.json` (last
+  sent, last error, success/error counts, running).
+- Running-vs-stopped graceful degradation: when the agent API is unreachable or
+  absent, each live section writes a manifest note instead of failing.
 
 ### Phase 3 — IRM: incident tagging + upload 🟡 **PROVISIONAL**
 
@@ -417,16 +414,17 @@ repo's 80 % coverage gate).
   (§12) until the platform ships the controller/table and the contract is
   ratified.
 
-### Phase 4 — Deep runtime (opt-in) 🟡 **PARTIAL**
+### Phase 4 — Deep runtime (opt-in) 🟢 **DONE**
 
-- ✅ `runtime/memstats.json`: Go `runtime.MemStats` plus process/lifecycle info
-  (uptime, started, pid, go version, goroutine count), via the Phase 6
-  diagnostics endpoint (`GET /api/v1/diagnostics`).
-- ✅ `--include pprof` scrapes `/debug/pprof/goroutine` **if** a pprof handler is
-  mounted on the agent API; today none is, so it degrades to a manifest note.
-- ⏳ **Remaining (Phase 6 remainder):** heap/CPU profiles. The out-of-process
-  `flare` CLI cannot read in-process profiles; it needs the agent to mount
-  `net/http/pprof` on the agent API behind auth.
+- `runtime/memstats.json`: Go `runtime.MemStats` plus process/lifecycle info
+  (uptime, started, pid, go version, goroutine count), via the diagnostics
+  endpoint (`GET /api/v1/diagnostics`).
+- `--include pprof` captures `pprof/goroutines.txt` and `pprof/heap.pprof` when
+  the agent has pprof mounted (`agent_api.enable_pprof=true`); otherwise it
+  degrades to a manifest note.
+- The live **CPU** profile is intentionally omitted: it blocks for a sampling
+  window (default 30s), which is unsuitable for an on-demand flare. Capture it
+  directly with `go tool pprof` against the agent API if needed.
 
 ### Phase 5 — Polish 🔴 **NOT STARTED**
 
@@ -438,27 +436,30 @@ repo's 80 % coverage gate).
   [COMMANDS.md](COMMANDS.md) and a "generate a flare" step to
   [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
 
-### Phase 6 — Agent diagnostics endpoint 🟡 **PARTIAL** (unblocks the Phase 2/4 remainder)
+### Phase 6 — Agent diagnostics endpoint 🟢 **DONE**
 
 The flare CLI runs **out-of-process** — it can only read what the running agent
-exposes over HTTP plus what is on disk. The remaining live sections are unblocked
-by one new capability: a small, authenticated agent diagnostics surface.
+exposes over HTTP plus what is on disk. This phase added the authenticated
+agent-side surface that unblocks every live section above.
 
-- ✅ **Done (safe subset):** `GET /api/v1/diagnostics` on the agent HTTP API
-  (`internal/api/diagnostics.go`), behind the existing auth middleware, returning
-  `runtime.MemStats`, process/lifecycle info (uptime, started, pid, go version,
-  goroutine count), and a **non-destructive** per-exporter selfstat snapshot. The
-  non-destructive read is a new `selfstat.Snapshot()` — it does NOT clear
-  `TimingStat` accumulators, so it cannot perturb the regular `AllMetrics`
-  collector tick. The flare `selfstat` and `runtime` sections consume it for
-  `exporters.json` and `runtime/memstats.json`, degrading to a manifest note when
-  the endpoint is absent (old agent) or the API is disabled.
-- ⏳ **Remaining:** heartbeat state (→ `heartbeat.json`) and lifecycle counters
-  (reload count, last SIGHUP → `status.json`) — both need new instrumentation
-  threaded through the agent core, not just a new route. Mounting `net/http/pprof`
-  on the agent API behind the same auth (opt-in) to unblock live heap/CPU
-  profiles is also outstanding, and is a security-sensitive decision deferred on
-  purpose.
+- **`GET /api/v1/diagnostics`** (`internal/api/diagnostics.go`), behind the
+  existing auth middleware (not supervisor-gated), returning a secret-free
+  snapshot: `runtime.MemStats`, process info (uptime, started, pid, go version,
+  goroutine count), the reload lifecycle (`reload_count`, `last_reload_unix`),
+  heartbeat state (last sent, last error, success/error counts), and a
+  per-exporter selfstat snapshot.
+- **`selfstat.Snapshot()`** — a non-destructive read that does NOT clear
+  `TimingStat` accumulators, so the endpoint cannot perturb the regular
+  `AllMetrics` collector tick. Reload counters live on the agent
+  (`ReloadConfig` increments them); heartbeat state comes from
+  `exporter.Heartbeat.Stats()`.
+- **Opt-in `net/http/pprof` mount** (`agent_api.enable_pprof`, default false)
+  on the agent API's own mux behind the same auth — a heap/goroutine dump is a
+  sensitive surface, so it is strictly opt-in.
+- The flare `health`, `selfstat`, `connectivity`, `runtime` and `pprof` sections
+  consume these, degrading to a manifest note when the endpoint is absent (older
+  agent) or the API is disabled. The diagnostics scrape is memoized — fetched at
+  most once per flare and shared across sections.
 
 ---
 

@@ -32,6 +32,7 @@ type fakeAgent struct {
 	reloadErr   error
 	running     bool
 	stats       api.AgentStats
+	lifecycle   api.LifecycleInfo
 	reloadCalls int
 }
 
@@ -39,6 +40,7 @@ func (f *fakeAgent) CollectorStates() []api.CollectorState { return f.states }
 func (f *fakeAgent) ReloadConfig() error                   { f.reloadCalls++; return f.reloadErr }
 func (f *fakeAgent) IsRunning() bool                       { return f.running }
 func (f *fakeAgent) Stats() api.AgentStats                 { return f.stats }
+func (f *fakeAgent) Lifecycle() api.LifecycleInfo          { return f.lifecycle }
 
 func newTestServer(cfg api.Config, agent api.AgentProvider) *api.Server {
 	return api.NewServer(cfg, fake.NewSimpleClientset(), zap.NewNop(), agent)
@@ -196,8 +198,16 @@ func TestHandleDiagnostics(t *testing.T) {
 		}
 	})
 
-	t.Run("with agent reports uptime and running", func(t *testing.T) {
-		agent := &fakeAgent{running: true, stats: api.AgentStats{Running: true, UptimeMs: 12345, Started: 1700000000}}
+	t.Run("with agent reports uptime, running and lifecycle", func(t *testing.T) {
+		agent := &fakeAgent{
+			running: true,
+			stats:   api.AgentStats{Running: true, UptimeMs: 12345, Started: 1700000000},
+			lifecycle: api.LifecycleInfo{
+				ReloadCount:    3,
+				LastReloadUnix: 1700000500,
+				Heartbeat:      api.HeartbeatInfo{Running: true, SuccessCount: 10, ErrorCount: 1, LastSentUnix: 1700000600},
+			},
+		}
 		s := newTestServer(api.Config{}, agent)
 		rr := doReq(t, testHandler(s), http.MethodGet, "/api/v1/diagnostics", nil)
 		var body api.DiagnosticsResponse
@@ -206,6 +216,27 @@ func TestHandleDiagnostics(t *testing.T) {
 		}
 		if !body.Process.Running || body.Process.UptimeMs != 12345 || body.Process.StartedUnix != 1700000000 {
 			t.Fatalf("process lifecycle wrong: %+v", body.Process)
+		}
+		if body.Lifecycle == nil {
+			t.Fatal("lifecycle must be present with an agent")
+		}
+		if body.Lifecycle.ReloadCount != 3 || body.Lifecycle.LastReloadUnix != 1700000500 {
+			t.Fatalf("reload lifecycle wrong: %+v", body.Lifecycle)
+		}
+		if !body.Lifecycle.Heartbeat.Running || body.Lifecycle.Heartbeat.SuccessCount != 10 || body.Lifecycle.Heartbeat.ErrorCount != 1 {
+			t.Fatalf("heartbeat lifecycle wrong: %+v", body.Lifecycle.Heartbeat)
+		}
+	})
+
+	t.Run("no agent omits lifecycle", func(t *testing.T) {
+		s := newTestServer(api.Config{}, nil)
+		rr := doReq(t, testHandler(s), http.MethodGet, "/api/v1/diagnostics", nil)
+		var body api.DiagnosticsResponse
+		if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		if body.Lifecycle != nil {
+			t.Fatalf("lifecycle should be omitted without an agent, got %+v", body.Lifecycle)
 		}
 	})
 
@@ -246,6 +277,37 @@ func TestHandleDiagnostics(t *testing.T) {
 			map[string]string{"X-TelemetryFlow-Key-ID": "secret"})
 		if rr.Code != http.StatusOK {
 			t.Fatalf("want 200 with valid key, got %d", rr.Code)
+		}
+	})
+}
+
+func TestPprofMount(t *testing.T) {
+	t.Run("enabled exposes pprof behind auth", func(t *testing.T) {
+		s := newTestServer(api.Config{APIKey: "secret", EnablePprof: true}, &fakeAgent{})
+		h := s.BuildHandlerForTest()
+
+		// Without the key → 401.
+		rr := doReq(t, h, http.MethodGet, "/debug/pprof/goroutine?debug=1", nil)
+		if rr.Code != http.StatusUnauthorized {
+			t.Fatalf("pprof without key: want 401, got %d", rr.Code)
+		}
+		// With the key → 200.
+		rr = doReq(t, h, http.MethodGet, "/debug/pprof/goroutine?debug=1",
+			map[string]string{"X-TelemetryFlow-Key-ID": "secret"})
+		if rr.Code != http.StatusOK {
+			t.Fatalf("pprof with key: want 200, got %d body=%s", rr.Code, rr.Body.String())
+		}
+		if !strings.Contains(rr.Body.String(), "goroutine") {
+			t.Errorf("expected a goroutine profile, got %q", rr.Body.String())
+		}
+	})
+
+	t.Run("disabled returns 404", func(t *testing.T) {
+		s := newTestServer(api.Config{EnablePprof: false}, &fakeAgent{})
+		h := s.BuildHandlerForTest()
+		rr := doReq(t, h, http.MethodGet, "/debug/pprof/goroutine", nil)
+		if rr.Code != http.StatusNotFound {
+			t.Fatalf("pprof disabled: want 404, got %d", rr.Code)
 		}
 	})
 }

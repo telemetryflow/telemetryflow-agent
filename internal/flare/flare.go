@@ -94,6 +94,13 @@ type Builder struct {
 	client *http.Client
 	logger *zap.Logger
 	runLog []string
+
+	// Memoized diagnostics scrape: several sections (selfstat, runtime,
+	// connectivity, health) read /api/v1/diagnostics; it is fetched at most once
+	// per build. diagDone guards the cache; diagNote explains unavailability.
+	diagDone bool
+	diagDoc  *diagnosticsDoc
+	diagNote string
 }
 
 // NewBuilder returns a Builder for cfg. cfg may be nil (offline/degraded flare);

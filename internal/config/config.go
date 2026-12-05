@@ -89,6 +89,12 @@ type AgentAPIConfig struct {
 
 	// APIKey is the key used to authenticate requests (empty = no auth)
 	APIKey string `mapstructure:"api_key"`
+
+	// EnablePprof mounts net/http/pprof on the agent API (behind the same auth)
+	// so `tfo-agent flare --include pprof` can collect heap/CPU/goroutine
+	// profiles. Default false: pprof is a sensitive surface (heap dumps may hold
+	// in-flight data), so it is strictly opt-in.
+	EnablePprof bool `mapstructure:"enable_pprof"`
 }
 
 // PrometheusServerConfig contains Prometheus /metrics endpoint settings

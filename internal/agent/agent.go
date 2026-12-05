@@ -130,10 +130,12 @@ type Agent struct {
 	qanExporter     *qan.QANExporter
 
 	// State
-	mu         sync.RWMutex
-	running    bool
-	started    time.Time
-	configFile string
+	mu          sync.RWMutex
+	running     bool
+	started     time.Time
+	configFile  string
+	reloadCount int64     // successful config reloads (SIGHUP or API)
+	lastReload  time.Time // time of the most recent successful reload
 }
 
 // New creates a new agent instance
@@ -1229,9 +1231,10 @@ func NewWithConfigFile(cfg *config.Config, logger *zap.Logger, configFile string
 		}
 		apiServer = agentapi.NewServer(
 			agentapi.Config{
-				Enabled: cfg.AgentAPI.Enabled,
-				Port:    cfg.AgentAPI.Port,
-				APIKey:  cfg.AgentAPI.APIKey,
+				Enabled:     cfg.AgentAPI.Enabled,
+				Port:        cfg.AgentAPI.Port,
+				APIKey:      cfg.AgentAPI.APIKey,
+				EnablePprof: cfg.AgentAPI.EnablePprof,
 			},
 			k8sCs,
 			logger,
@@ -1822,6 +1825,8 @@ func (a *Agent) ReloadConfig() error {
 	a.mu.Lock()
 	a.config = newCfg
 	a.collectors = newCollectors
+	a.reloadCount++
+	a.lastReload = time.Now()
 	a.mu.Unlock()
 
 	a.logger.Info("configuration reloaded successfully",
@@ -1962,4 +1967,35 @@ func (p *agentProviderAdapter) Stats() agentapi.AgentStats {
 		UptimeMs:       s.Uptime.Milliseconds(),
 		CollectorCount: s.CollectorCount,
 	}
+}
+
+// Lifecycle exposes reload counters and a heartbeat snapshot for the
+// diagnostics endpoint. All values are secret-free.
+func (p *agentProviderAdapter) Lifecycle() agentapi.LifecycleInfo {
+	a := p.agent
+
+	a.mu.RLock()
+	li := agentapi.LifecycleInfo{ReloadCount: a.reloadCount}
+	if !a.lastReload.IsZero() {
+		li.LastReloadUnix = a.lastReload.Unix()
+	}
+	hb := a.heartbeat
+	a.mu.RUnlock()
+
+	if hb != nil {
+		hs := hb.Stats()
+		info := agentapi.HeartbeatInfo{
+			Running:      hb.IsRunning(),
+			SuccessCount: hs.SuccessCount,
+			ErrorCount:   hs.ErrorCount,
+		}
+		if !hs.LastSent.IsZero() {
+			info.LastSentUnix = hs.LastSent.Unix()
+		}
+		if hs.LastError != nil {
+			info.LastError = hs.LastError.Error()
+		}
+		li.Heartbeat = info
+	}
+	return li
 }

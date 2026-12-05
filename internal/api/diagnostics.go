@@ -36,6 +36,7 @@ const (
 type DiagnosticsResponse struct {
 	GeneratedAt string             `json:"generated_at"`
 	Process     ProcessInfo        `json:"process"`
+	Lifecycle   *LifecycleInfo     `json:"lifecycle,omitempty"`
 	MemStats    MemStatsInfo       `json:"memstats"`
 	Exporters   []ExporterSnapshot `json:"exporters"`
 }
@@ -89,16 +90,20 @@ func (s *Server) handleDiagnostics(w http.ResponseWriter, _ *http.Request) {
 		NumCPU:       runtime.NumCPU(),
 		GOMAXPROCS:   runtime.GOMAXPROCS(0),
 	}
+	var lifecycle *LifecycleInfo
 	if s.agent != nil {
 		st := s.agent.Stats()
 		proc.Running = st.Running
 		proc.StartedUnix = st.Started
 		proc.UptimeMs = st.UptimeMs
+		li := s.agent.Lifecycle()
+		lifecycle = &li
 	}
 
 	resp := DiagnosticsResponse{
 		GeneratedAt: time.Now().UTC().Format(time.RFC3339),
 		Process:     proc,
+		Lifecycle:   lifecycle,
 		MemStats:    toMemStatsInfo(&ms),
 		Exporters:   exporterSnapshots(),
 	}

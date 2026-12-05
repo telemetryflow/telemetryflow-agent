@@ -44,12 +44,20 @@ type httpResult struct {
 // the agent API answered. The parsed health body, when valid JSON, is merged in
 // under "health".
 type statusSummary struct {
-	ScrapedAt  string `json:"scraped_at"`
-	Endpoint   string `json:"endpoint"`
-	Reachable  bool   `json:"reachable"`
-	StatusCode int    `json:"status_code,omitempty"`
-	Error      string `json:"error,omitempty"`
-	Health     any    `json:"health,omitempty"`
+	ScrapedAt  string           `json:"scraped_at"`
+	Endpoint   string           `json:"endpoint"`
+	Reachable  bool             `json:"reachable"`
+	StatusCode int              `json:"status_code,omitempty"`
+	Error      string           `json:"error,omitempty"`
+	Health     any              `json:"health,omitempty"`
+	Lifecycle  *statusLifecycle `json:"lifecycle,omitempty"`
+}
+
+// statusLifecycle is the reload-lifecycle subset folded into status.json from
+// the diagnostics endpoint (heartbeat lives in connectivity/heartbeat.json).
+type statusLifecycle struct {
+	ReloadCount    int64 `json:"reload_count"`
+	LastReloadUnix int64 `json:"last_reload_unix,omitempty"`
 }
 
 // collectHealth scrapes the agent's HTTP health endpoint and writes both the
@@ -89,7 +97,19 @@ func (b *Builder) collectHealth(ctx context.Context, w *sectionWriter) error {
 	if res.Error != "" {
 		w.Note("health scrape failed: %s", res.Error)
 	}
-	w.Note("richer lifecycle fields (uptime, last reload, SIGHUP time) are not exposed by the agent API yet")
+
+	// Best-effort lifecycle enrichment from the diagnostics endpoint (reload
+	// count + last reload). Heartbeat state is written separately as
+	// connectivity/heartbeat.json. Silent: health already notes its own state.
+	if doc := b.diagnostics(ctx); doc != nil && len(doc.Lifecycle) > 0 {
+		var lc lifecycleDoc
+		if json.Unmarshal(doc.Lifecycle, &lc) == nil {
+			summary.Lifecycle = &statusLifecycle{
+				ReloadCount:    lc.ReloadCount,
+				LastReloadUnix: lc.LastReloadUnix,
+			}
+		}
+	}
 
 	statusBuf, err := json.MarshalIndent(summary, "", "  ")
 	if err != nil {
@@ -176,24 +196,56 @@ func (b *Builder) collectCollectorStates(ctx context.Context, w *sectionWriter) 
 }
 
 // diagnosticsDoc is the subset of GET /api/v1/diagnostics the flare splits into
-// its runtime and selfstat sections. RawMessage keeps it forward-compatible
-// with new fields the agent may add.
+// its runtime, selfstat, connectivity and health sections. RawMessage keeps it
+// forward-compatible with new fields the agent may add.
 type diagnosticsDoc struct {
 	GeneratedAt string          `json:"generated_at"`
 	Process     json.RawMessage `json:"process"`
+	Lifecycle   json.RawMessage `json:"lifecycle"`
 	MemStats    json.RawMessage `json:"memstats"`
 	Exporters   json.RawMessage `json:"exporters"`
 }
 
-// scrapeDiagnostics fetches the authenticated runtime diagnostics endpoint and
-// parses it. Unavailability (API disabled, unreachable, non-200, old agent
-// without the endpoint) is reported as a note and returns ok=false — never a
-// fatal section error. The agent API key id, when configured, is sent; it is
-// never written to the bundle.
+// scrapeDiagnostics returns the (memoized) parsed diagnostics document. The
+// endpoint is fetched at most once per build; every section that needs it shares
+// the result. Unavailability (API disabled, unreachable, non-200, old agent
+// without the endpoint) is reported as a note on the calling section's writer
+// and returns ok=false — never a fatal section error.
 func (b *Builder) scrapeDiagnostics(ctx context.Context, w *sectionWriter) (*diagnosticsDoc, bool) {
-	if b.cfg == nil || !b.cfg.AgentAPI.Enabled {
-		w.Note("agent HTTP API disabled; cannot collect runtime diagnostics")
+	doc := b.diagnostics(ctx)
+	if doc == nil {
+		if b.diagNote != "" {
+			w.Note("%s", b.diagNote)
+		}
 		return nil, false
+	}
+	return doc, true
+}
+
+// diagnostics returns the memoized diagnostics document (nil if unavailable)
+// WITHOUT emitting a note — for sections that enrich best-effort (e.g. health's
+// status.json) and already explain their own unavailability.
+func (b *Builder) diagnostics(ctx context.Context) *diagnosticsDoc {
+	if !b.diagDone {
+		b.diagDone = true
+		b.diagDoc, b.diagNote = b.fetchDiagnostics(ctx)
+	}
+	return b.diagDoc
+}
+
+// lifecycleDoc is the parsed /api/v1/diagnostics "lifecycle" block.
+type lifecycleDoc struct {
+	ReloadCount    int64           `json:"reload_count"`
+	LastReloadUnix int64           `json:"last_reload_unix"`
+	Heartbeat      json.RawMessage `json:"heartbeat"`
+}
+
+// fetchDiagnostics performs the one-time diagnostics scrape. It returns the
+// parsed document, or nil and a human-readable reason it is unavailable. The
+// agent API key id, when configured, is sent; it is never written to the bundle.
+func (b *Builder) fetchDiagnostics(ctx context.Context) (*diagnosticsDoc, string) {
+	if b.cfg == nil || !b.cfg.AgentAPI.Enabled {
+		return nil, "agent HTTP API disabled; cannot collect runtime diagnostics"
 	}
 	port := b.cfg.AgentAPI.Port
 	if port == 0 {
@@ -206,19 +258,16 @@ func (b *Builder) scrapeDiagnostics(ctx context.Context, w *sectionWriter) (*dia
 	}
 	body, res := b.scrapeHdr(ctx, u, hdr)
 	if res.Error != "" {
-		w.Note("diagnostics scrape failed: %s", res.Error)
-		return nil, false
+		return nil, fmt.Sprintf("diagnostics scrape failed: %s", res.Error)
 	}
 	if res.StatusCode != http.StatusOK {
-		w.Note("diagnostics endpoint returned HTTP %d (requires an agent version that serves %s)", res.StatusCode, defaultDiagnosticsEndpoint)
-		return nil, false
+		return nil, fmt.Sprintf("diagnostics endpoint returned HTTP %d (requires an agent version that serves %s)", res.StatusCode, defaultDiagnosticsEndpoint)
 	}
 	var doc diagnosticsDoc
 	if err := json.Unmarshal(body, &doc); err != nil {
-		w.Note("diagnostics response not valid JSON: %s", err.Error())
-		return nil, false
+		return nil, fmt.Sprintf("diagnostics response not valid JSON: %s", err.Error())
 	}
-	return &doc, true
+	return &doc, ""
 }
 
 // collectRuntime writes runtime/memstats.json from the diagnostics endpoint:
@@ -259,10 +308,37 @@ func (b *Builder) collectConnectivity(ctx context.Context, w *sectionWriter) err
 	if err != nil {
 		return fmt.Errorf("marshal probes: %w", err)
 	}
-	return w.File("endpoint-probe.json", KindJSON, "net probe", buf)
+	if err := w.File("endpoint-probe.json", KindJSON, "net probe", buf); err != nil {
+		return err
+	}
+
+	// Heartbeat state (last sent, last error, success/error counts) comes from
+	// the diagnostics endpoint; it reflects backend reachability, so it belongs
+	// with connectivity.
+	if doc, ok := b.scrapeDiagnostics(ctx, w); ok && len(doc.Lifecycle) > 0 {
+		var lc lifecycleDoc
+		if json.Unmarshal(doc.Lifecycle, &lc) == nil && len(lc.Heartbeat) > 0 {
+			out, merr := json.MarshalIndent(map[string]any{
+				"generated_at": doc.GeneratedAt,
+				"heartbeat":    lc.Heartbeat,
+			}, "", "  ")
+			if merr != nil {
+				w.Note("marshal heartbeat.json failed: %s", merr.Error())
+				return nil
+			}
+			if werr := w.File("heartbeat.json", KindJSON, "diagnostics", out); werr != nil {
+				w.Note("write heartbeat.json failed: %s", werr.Error())
+			}
+		}
+	}
+	return nil
 }
 
-// collectPprof is opt-in; it scrapes the agent's pprof endpoint if one exists.
+// collectPprof is opt-in (--include pprof). It scrapes the agent's pprof
+// endpoints when they are mounted (agent_api.enable_pprof=true): a text
+// goroutine dump and a binary heap profile. Both require the agent API key id
+// when one is configured. The CPU profile is intentionally skipped — it blocks
+// for a sampling window (default 30s) and is unsuitable for an on-demand flare.
 func (b *Builder) collectPprof(ctx context.Context, w *sectionWriter) error {
 	if b.cfg == nil || !b.cfg.AgentAPI.Enabled {
 		w.Note("pprof requested but agent HTTP API is disabled; no pprof endpoint available")
@@ -272,13 +348,30 @@ func (b *Builder) collectPprof(ctx context.Context, w *sectionWriter) error {
 	if port == 0 {
 		port = defaultAgentAPIPort
 	}
-	u := b.localURL(port, "/debug/pprof/goroutine?debug=1")
-	body, res := b.scrape(ctx, u)
+	hdr := map[string]string{}
+	if key := strings.TrimSpace(b.cfg.AgentAPI.APIKey); key != "" {
+		hdr[keyIDHeaderName] = key
+	}
+
+	// Goroutine dump (text).
+	gu := b.localURL(port, "/debug/pprof/goroutine?debug=1")
+	body, res := b.scrapeHdr(ctx, gu, hdr)
 	if res.Error != "" || res.StatusCode != http.StatusOK {
-		w.Note("pprof endpoint not available (%s); enable net/http/pprof on the agent API to collect profiles", pprofWhy(res))
+		w.Note("pprof endpoint not available (%s); set agent_api.enable_pprof=true to collect profiles", pprofWhy(res))
 		return nil
 	}
-	return w.File("goroutines.txt", KindText, u, body)
+	if err := w.File("goroutines.txt", KindText, gu, body); err != nil {
+		return err
+	}
+
+	// Heap profile (binary protobuf — written verbatim, never text-scanned).
+	hu := b.localURL(port, "/debug/pprof/heap")
+	heap, hres := b.scrapeHdr(ctx, hu, hdr)
+	if hres.Error != "" || hres.StatusCode != http.StatusOK {
+		w.Note("heap profile unavailable (%s)", pprofWhy(hres))
+		return nil
+	}
+	return w.File("heap.pprof", KindBinary, hu, heap)
 }
 
 // connProbe is one endpoint reachability result.

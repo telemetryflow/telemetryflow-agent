@@ -41,6 +41,12 @@ func (s *Server) AuthMiddlewareExported(next http.Handler) http.Handler {
 	return s.authMiddleware(next)
 }
 
+// BuildHandlerForTest wraps the unexported buildHandler so external tests can
+// exercise the fully-wired handler (routes + conditional pprof + auth).
+func (s *Server) BuildHandlerForTest() http.Handler {
+	return s.buildHandler()
+}
+
 // AgentExported exposes the unexported agent field for test assertions.
 func (s *Server) AgentExported() AgentProvider {
 	return s.agent

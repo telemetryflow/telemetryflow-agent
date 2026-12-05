@@ -196,6 +196,7 @@ func TestCollectCollectorStates_503NotFatal(t *testing.T) {
 const diagnosticsBody = `{
   "generated_at": "2026-12-05T12:00:00Z",
   "process": {"running": true, "uptime_ms": 12345, "pid": 4242, "go_version": "go1.26.11", "num_goroutine": 37},
+  "lifecycle": {"reload_count": 4, "last_reload_unix": 1700000500, "heartbeat": {"running": true, "success_count": 11, "error_count": 2, "last_sent_unix": 1700000600}},
   "memstats": {"alloc_bytes": 1048576, "sys_bytes": 8388608, "num_gc": 5},
   "exporters": [{"name": "otlp", "stats": {"metrics_written": 100, "write_errors": 1}}]
 }`
@@ -279,6 +280,61 @@ func TestCollectSelfMetrics_Exporters(t *testing.T) {
 	}
 	if !containsAll(out, `"name": "otlp"`, `"metrics_written": 100`) {
 		t.Errorf("exporters.json unexpected: %s", out)
+	}
+}
+
+// TestCollectConnectivity_Heartbeat verifies the connectivity section writes
+// heartbeat.json from the diagnostics endpoint's lifecycle block.
+func TestCollectConnectivity_Heartbeat(t *testing.T) {
+	ts := diagnosticsServer(t, "")
+	defer ts.Close()
+	host, port := hostPort(t, ts.URL)
+
+	cfg := &config.Config{}
+	cfg.AgentAPI.Enabled = true
+	cfg.AgentAPI.Port = port
+	cfg.TelemetryFlow.Endpoint = ts.URL
+	b := flare.NewBuilder(cfg, zap.NewNop(), flare.WithLocalHost(host), flare.WithHTTPClient(ts.Client()))
+
+	sw, staging := newSW(t, b, "connectivity")
+	if err := b.CollectConnectivityForTest(context.Background(), sw); err != nil {
+		t.Fatalf("collectConnectivity: %v", err)
+	}
+	out := readFileOrEmpty(t, staging, "connectivity/heartbeat.json")
+	if out == "" {
+		t.Fatal("expected connectivity/heartbeat.json")
+	}
+	if !containsAll(out, `"success_count": 11`, `"error_count": 2`, `"running": true`) {
+		t.Errorf("heartbeat.json unexpected: %s", out)
+	}
+}
+
+// TestCollectHealth_Lifecycle verifies status.json is enriched with the reload
+// lifecycle from the diagnostics endpoint.
+func TestCollectHealth_Lifecycle(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/api/v1/diagnostics" {
+			_, _ = w.Write([]byte(diagnosticsBody))
+			return
+		}
+		_, _ = w.Write([]byte(`{"status":"ok"}`))
+	}))
+	defer ts.Close()
+	host, port := hostPort(t, ts.URL)
+
+	cfg := &config.Config{}
+	cfg.AgentAPI.Enabled = true
+	cfg.AgentAPI.Port = port
+	b := flare.NewBuilder(cfg, zap.NewNop(), flare.WithLocalHost(host), flare.WithHTTPClient(ts.Client()))
+
+	sw, staging := newSW(t, b, "health")
+	if err := b.CollectHealthForTest(context.Background(), sw); err != nil {
+		t.Fatalf("collectHealth: %v", err)
+	}
+	status := readFileOrEmpty(t, staging, "health/status.json")
+	if !containsAll(status, `"lifecycle"`, `"reload_count": 4`, `"last_reload_unix": 1700000500`) {
+		t.Errorf("status.json missing lifecycle enrichment: %s", status)
 	}
 }
 

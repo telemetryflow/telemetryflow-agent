@@ -80,7 +80,12 @@ func TestTailFileBoundedToSuffix(t *testing.T) {
 }
 
 func TestCollectPprof_Enabled(t *testing.T) {
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/heap") {
+			w.Header().Set("Content-Type", "application/octet-stream")
+			_, _ = w.Write([]byte{0x1f, 0x8b, 0x08, 0x00}) // gzip magic — binary heap profile
+			return
+		}
 		_, _ = w.Write([]byte("goroutine profile: total 7\n1 @ 0x1\n"))
 	}))
 	defer ts.Close()
@@ -97,6 +102,9 @@ func TestCollectPprof_Enabled(t *testing.T) {
 	}
 	if out := readFileOrEmpty(t, staging, "pprof/goroutines.txt"); !strings.Contains(out, "goroutine profile") {
 		t.Errorf("goroutine dump missing: %q", out)
+	}
+	if out := readFileOrEmpty(t, staging, "pprof/heap.pprof"); out == "" {
+		t.Error("expected heap.pprof to be captured")
 	}
 }
 

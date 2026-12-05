@@ -19,9 +19,10 @@ import (
 
 // Config holds the agent API server configuration.
 type Config struct {
-	Enabled bool   `mapstructure:"enabled" yaml:"enabled"`
-	Port    int    `mapstructure:"port" yaml:"port"`
-	APIKey  string // Validated against incoming requests
+	Enabled     bool   `mapstructure:"enabled" yaml:"enabled"`
+	Port        int    `mapstructure:"port" yaml:"port"`
+	APIKey      string // Validated against incoming requests
+	EnablePprof bool   `mapstructure:"enable_pprof" yaml:"enable_pprof"` // opt-in net/http/pprof mount (behind auth)
 }
 
 // Server is the Agent HTTP API server for real-time K8s queries.
@@ -40,6 +41,24 @@ type AgentProvider interface {
 	ReloadConfig() error
 	IsRunning() bool
 	Stats() AgentStats
+	Lifecycle() LifecycleInfo
+}
+
+// LifecycleInfo is secret-free reload + heartbeat state for the diagnostics
+// endpoint.
+type LifecycleInfo struct {
+	ReloadCount    int64         `json:"reload_count"`
+	LastReloadUnix int64         `json:"last_reload_unix,omitempty"`
+	Heartbeat      HeartbeatInfo `json:"heartbeat"`
+}
+
+// HeartbeatInfo mirrors exporter.HeartbeatStats for the API layer.
+type HeartbeatInfo struct {
+	Running      bool   `json:"running"`
+	LastSentUnix int64  `json:"last_sent_unix,omitempty"`
+	LastError    string `json:"last_error,omitempty"`
+	SuccessCount int    `json:"success_count"`
+	ErrorCount   int    `json:"error_count"`
 }
 
 // CollectorState mirrors collector.CollectorStatus for the API layer.
@@ -71,8 +90,9 @@ func NewServer(cfg Config, clientset kubernetes.Interface, logger *zap.Logger, a
 	}
 }
 
-// Start begins listening for HTTP requests. Blocks until context is cancelled.
-func (s *Server) Start(ctx context.Context) error {
+// buildHandler wires the full route set (plus the opt-in pprof mount) and wraps
+// it in the auth middleware. Start and tests share it so routing never drifts.
+func (s *Server) buildHandler() http.Handler {
 	mux := http.NewServeMux()
 
 	// Health check
@@ -85,13 +105,24 @@ func (s *Server) Start(ctx context.Context) error {
 	// Runtime diagnostics (authenticated) — source for `tfo-agent flare`.
 	mux.HandleFunc("GET /api/v1/diagnostics", s.handleDiagnostics)
 
+	// Opt-in profiling endpoints (authenticated via the wrapped mux).
+	if s.config.EnablePprof {
+		registerPprof(mux)
+		s.logger.Info("Agent API pprof endpoints enabled (/debug/pprof, authenticated)")
+	}
+
 	// Pod log streaming (SSE)
 	mux.HandleFunc("GET /api/v1/pods/{namespace}/{pod}/logs", s.handlePodLogs)
 
+	return s.authMiddleware(mux)
+}
+
+// Start begins listening for HTTP requests. Blocks until context is cancelled.
+func (s *Server) Start(ctx context.Context) error {
 	addr := fmt.Sprintf("0.0.0.0:%d", s.config.Port)
 	srv := &http.Server{
 		Addr:         addr,
-		Handler:      s.authMiddleware(mux),
+		Handler:      s.buildHandler(),
 		ReadTimeout:  10 * time.Second,
 		WriteTimeout: 0, // No timeout for SSE streaming
 		IdleTimeout:  120 * time.Second,
