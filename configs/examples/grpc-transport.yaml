@@ -1,0 +1,58 @@
+# =============================================================================
+# TelemetryFlow Agent — gRPC/OTLP transport (SECURE DEFAULT · RECOMMENDED)
+# =============================================================================
+# This is the DEFAULT and RECOMMENDED transport. It mirrors the shipped
+# secure-by-default config (configs/tfo-agent.yaml): OTLP over native gRPC on
+# port 4317, TLS on, certificate verification on. gRPC uses the OTLP service
+# methods — there is NO URL path.
+#
+# HTTP/OTLP alternative (use only when gRPC is blocked by a proxy/LB):
+#   configs/examples/http-transport.yaml
+#
+# Usage:
+#   export TELEMETRYFLOW_API_KEY_ID=tfk_xxx
+#   export TELEMETRYFLOW_API_KEY_SECRET=tfs_xxx
+#   tfo-agent config validate -c configs/examples/grpc-transport.yaml
+#   tfo-agent start    -c configs/examples/grpc-transport.yaml
+# =============================================================================
+
+telemetryflow:
+  api_key_id: "${TELEMETRYFLOW_API_KEY_ID}"
+  api_key_secret: "${TELEMETRYFLOW_API_KEY_SECRET}"
+
+  # gRPC: native-gRPC collector endpoint on :4317. No URL path. Accepts a bare
+  # host:port or an https:// URL (https:// is assumed when no scheme is given).
+  endpoint: "${TELEMETRYFLOW_ENDPOINT:-https://api.telemetryflow.id:4317}"
+
+  # Backend REST API (heartbeat, agent registration) — always HTTPS + /api/v2.
+  backend_endpoint: "${TELEMETRYFLOW_BACKEND_ENDPOINT:-https://api.telemetryflow.id/api/v2}"
+
+  # grpc is the secure default transport.
+  protocol: "${TELEMETRYFLOW_PROTOCOL:-grpc}"
+
+  # API-key auth: the agent sends api_key_id / api_key_secret as the
+  # x-telemetryflow-key-id / x-telemetryflow-key-secret headers (gRPC metadata)
+  # on every request — the same scheme used for the HTTP transport.
+
+  tls:
+    # Secure-by-default: TLS on, certificate verification on.
+    # Never set skip_verify: true in production (see examples/local-insecure.yaml).
+    enabled: true
+    skip_verify: false
+    # ca_file: /path/to/ca.crt
+
+  timeout: 30s
+  retry:
+    enabled: true
+    max_attempts: 3
+    initial_interval: 1s
+    max_interval: 30s
+
+# Keep the OTLP metric bridge on gRPC to match the transport above.
+exporter:
+  otlp:
+    protocol: grpc
+
+logging:
+  level: info
+  format: json

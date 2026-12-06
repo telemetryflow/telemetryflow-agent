@@ -38,6 +38,21 @@ telemetryflow:
   # grpc (default) dials the native-gRPC collector endpoint on :4317 over TLS.
   protocol: "${TELEMETRYFLOW_PROTOCOL:-grpc}"
 
+  # ---------------------------------------------------------------------------
+  # Alternative: HTTP/OTLP transport
+  # ---------------------------------------------------------------------------
+  # The active settings above use the secure gRPC default (:4317, no URL path).
+  # To switch to OTLP/HTTP instead (e.g. when a proxy/LB blocks gRPC), change
+  # the three keys below — keep TLS on. The agent posts to the TFO ingest paths
+  # /v2/{metrics,traces,logs}. Full working example: configs/examples/http-transport.yaml
+  #
+  #   protocol: "${TELEMETRYFLOW_PROTOCOL:-http}"
+  #   endpoint: "${TELEMETRYFLOW_ENDPOINT:-https://api.telemetryflow.id:4318}"
+  #   tls:
+  #     enabled: true        # keep TLS on
+  #     skip_verify: false   # keep cert verification on
+  # ---------------------------------------------------------------------------
+
   tls:
     # Secure-by-default: TLS on, certificate verification on.
     enabled: true

@@ -1,0 +1,61 @@
+# =============================================================================
+# TelemetryFlow Agent — HTTP/OTLP transport (SECURE · ALTERNATIVE)
+# =============================================================================
+# Alternative transport for environments where native gRPC (:4317) is blocked
+# by a proxy or load balancer. OTLP/HTTP on port 4318, TLS on, certificate
+# verification on. The agent posts to the TFO ingest paths
+# /v2/{metrics,traces,logs} (exporter.otlp.endpoint_version: v2 — the default).
+#
+# gRPC is the DEFAULT and RECOMMENDED transport — see
+# configs/examples/grpc-transport.yaml. Use HTTP only when gRPC is unavailable.
+#
+# Usage:
+#   export TELEMETRYFLOW_API_KEY_ID=tfk_xxx
+#   export TELEMETRYFLOW_API_KEY_SECRET=tfs_xxx
+#   tfo-agent config validate -c configs/examples/http-transport.yaml
+#   tfo-agent start    -c configs/examples/http-transport.yaml
+# =============================================================================
+
+telemetryflow:
+  api_key_id: "${TELEMETRYFLOW_API_KEY_ID}"
+  api_key_secret: "${TELEMETRYFLOW_API_KEY_SECRET}"
+
+  # HTTP: OTLP/HTTP endpoint on :4318. The agent appends the TFO ingest paths
+  # /v2/{metrics,traces,logs} (see exporter.otlp below).
+  endpoint: "${TELEMETRYFLOW_ENDPOINT:-https://api.telemetryflow.id:4318}"
+
+  # Backend REST API (heartbeat, agent registration) — HTTPS + /api/v2.
+  backend_endpoint: "${TELEMETRYFLOW_BACKEND_ENDPOINT:-https://api.telemetryflow.id/api/v2}"
+
+  # http transport (alternative to the grpc default).
+  protocol: "${TELEMETRYFLOW_PROTOCOL:-http}"
+
+  # API-key auth: the agent sends api_key_id / api_key_secret as the
+  # x-telemetryflow-key-id / x-telemetryflow-key-secret headers on every
+  # request — the same scheme used for the gRPC transport.
+
+  tls:
+    # Secure-by-default: TLS on, certificate verification on.
+    # Never set skip_verify: true in production (see examples/local-insecure.yaml).
+    enabled: true
+    skip_verify: false
+    # ca_file: /path/to/ca.crt
+
+  timeout: 30s
+  retry:
+    enabled: true
+    max_attempts: 3
+    initial_interval: 1s
+    max_interval: 30s
+
+# OTLP/HTTP transport + TFO ingest paths. v2 = TFO Platform
+# (/v2/metrics, /v2/traces, /v2/logs). This is the default; set here explicitly
+# to make the HTTP transport and its ingest paths unambiguous.
+exporter:
+  otlp:
+    protocol: http
+    endpoint_version: v2
+
+logging:
+  level: info
+  format: json
