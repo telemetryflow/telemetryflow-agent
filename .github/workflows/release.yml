@@ -680,21 +680,6 @@ jobs:
             macos_arch: arm64
             display_name: Apple Silicon
     steps:
-      - name: Free up disk space (macOS runner)
-        run: |
-          echo "=== Disk space before cleanup ==="
-          df -h /
-          # This job only downloads a prebuilt binary and runs hdiutil — it does
-          # not need Xcode or the simulator runtimes, which are the largest
-          # consumers and were exhausting the runner during `hdiutil create`
-          # (No space left on device).
-          sudo rm -rf ~/Library/Developer/CoreSimulator/Caches/* 2>/dev/null || true
-          sudo rm -rf /Library/Developer/CoreSimulator/Profiles/Runtimes/* 2>/dev/null || true
-          xcrun simctl delete all 2>/dev/null || true
-          sudo rm -rf /Applications/Xcode_*.app 2>/dev/null || true
-          echo "=== Disk space after cleanup ==="
-          df -h /
-
       - name: Checkout code
         uses: actions/checkout@v6
 
@@ -858,8 +843,20 @@ jobs:
           sync
           sleep 2
 
+          # hdiutil's automatic size estimate from -srcfolder occasionally
+          # underestimates HFS+ overhead and fails mid-copy with "No space left
+          # on device" -- writing INTO the mounted image, not the runner disk
+          # (which has >90 GiB free here). Size the intermediate image
+          # explicitly from the content plus generous padding so DMG creation
+          # is deterministic.
+          CONTENT_MB=$(du -sm dmg-contents | cut -f1)
+          SIZE_MB=$(( CONTENT_MB + 50 ))
+          echo "DMG content ${CONTENT_MB} MB -> image ${SIZE_MB} MB"
+
           hdiutil create -volname "${VOLUME_NAME}" \
                          -srcfolder "dmg-contents" \
+                         -fs HFS+ \
+                         -size "${SIZE_MB}m" \
                          -ov -format UDZO \
                          "${DMG_NAME}"
 
