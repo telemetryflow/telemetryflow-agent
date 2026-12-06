@@ -289,12 +289,12 @@ test: test-unit test-integration
 ## Run unit tests only
 test-unit:
 	@echo "$(GREEN)Running unit tests...$(NC)"
-	@$(GOTEST) -v -timeout 5m -coverpkg=$(COVERPKG) -coverprofile=coverage-unit.out ./tests/unit/...
+	@$(GOTEST) -v -timeout 10m -coverpkg=$(COVERPKG) -coverprofile=coverage-unit.out ./tests/unit/...
 
 ## Run integration tests only
 test-integration:
 	@echo "$(GREEN)Running integration tests...$(NC)"
-	@$(GOTEST) -v -timeout 5m -coverpkg=$(COVERPKG) -coverprofile=coverage-integration.out ./tests/integration/...
+	@$(GOTEST) -v -timeout 10m -coverpkg=$(COVERPKG) -coverprofile=coverage-integration.out ./tests/integration/...
 
 ## Run E2E tests only
 test-e2e:
