@@ -118,9 +118,13 @@ CVE-2026-18938
 # linux-pam (libpam-modules, libpam-modules-bin, libpam-runtime, libpam0g):
 # Cannot be purged — required by login/passwd/system authentication. TFO Agent
 # runs as non-root user (UID 10001) with nologin shell — PAM is never invoked.
-# Patch pending from Debian trixie-security.
+# CVE-2026-137898 (pam_econf local privilege escalation via a relative
+# "(null)" config directory from empty-vendor-directory handling) requires a
+# local PAM-authenticating session, which the agent never starts. Both patches
+# pending from Debian trixie-security (no fixed version published yet).
 # =============================================================================
 CVE-2026-54411
+CVE-2026-137898
 
 # =============================================================================
 # krb5: Integer underflow in berval2tl_data() leads to heap out-of-bounds read
@@ -218,9 +222,27 @@ CVE-2026-27171
 CVE-2026-42250
 
 # =============================================================================
-# liblzma5: Transitive dependency. CVE-2026-34743 — not used at runtime.
+# liblzma5 (xz): Transitive dependency (via libxml2 / libsystemd / dpkg etc.),
+# installed 5.8.1-1+deb13u2. Used only for DEcompression on the base-system
+# side; the agent (CGO_ENABLED=0, fully static) and Fluent Bit never
+# xz-COMPRESS data, and none of these paths are reachable from telemetry
+# ingest.
+#   CVE-2026-34743 — not used at runtime.
+# The 2026-12 xz batch are all ENCODER-side bugs with no fixed version in
+# Debian trixie (tracked under volatile Debian TEMP ids; stable GHSA aliases
+# listed alongside). Nothing in the image xz-encodes, so the encoder code
+# paths are dead:
+#   GHSA-jvh7-x64f-69mg  (TEMP-0000000-BA0480) threaded encoder reinit bugs
+#   GHSA-6237-3fq8-r2hg  (TEMP-0000000-6EAC3E) x86 filter deadlock + corruption
+#   GHSA-vhhh-g38j-pr8q  (TEMP-0000000-071C74) LZMA2 encoder data corruption
 # =============================================================================
 CVE-2026-34743
+GHSA-jvh7-x64f-69mg
+GHSA-6237-3fq8-r2hg
+GHSA-vhhh-g38j-pr8q
+TEMP-0000000-BA0480
+TEMP-0000000-6EAC3E
+TEMP-0000000-071C74
 
 # =============================================================================
 # libsqlite3-0: Transitive dependency (version 3.46.1-7+deb13u1). TFO Agent
