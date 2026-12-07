@@ -5,7 +5,6 @@
 package config
 
 import (
-	"os"
 	"testing"
 )
 
@@ -87,9 +86,9 @@ func TestExpandEnvWithDefault(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// Ensure a clean slate for the keys this case touches.
-			os.Unsetenv("TFO_TEST_ENDPOINT")
-			os.Unsetenv("TFO_TEST_LOGS")
+			// t.Setenv isolates each subtest (auto-restored afterward); the
+			// TFO_TEST_* keys are test-only and absent from the environment, so
+			// the "unset" cases need no manual cleanup.
 			if tt.envKey != "" {
 				t.Setenv(tt.envKey, tt.envVal)
 			}
