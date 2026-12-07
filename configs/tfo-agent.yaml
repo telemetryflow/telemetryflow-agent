@@ -142,12 +142,17 @@ collectors:
       k8s_logging_parser: true
 
 # -----------------------------------------------------------------------------
-# Exporter — OTLP HTTP to TFO Platform
+# Exporter — OTLP gRPC (metrics) to TFO Platform, HTTP for logs
 # -----------------------------------------------------------------------------
 exporter:
   otlp:
     enabled: true
-    protocol: http
+    # Metric-bridge transport. THIS field — not telemetryflow.protocol — selects
+    # the metric bridge: grpc dials the collector gRPC receiver on :4317 (matching
+    # telemetryflow.endpoint above); http/empty uses the HTTP bridge. With the HTTP
+    # bridge aimed at the gRPC :4317 port the collector returns 415, so keep this in
+    # step with telemetryflow.protocol. Set TELEMETRYFLOW_PROTOCOL=http to flip both.
+    protocol: "${TELEMETRYFLOW_PROTOCOL:-grpc}"
     batch_size: 100
     flush_interval: 10s
     compression: gzip
@@ -155,9 +160,12 @@ exporter:
     # v1: /v1/* (OTEL community) | v2: /v2/* (TFO Platform enhanced)
     endpoint_version: v2
 
-    # Logs from Fluent Bit
+    # Logs from Fluent Bit. The agent log bridge is HTTP-ONLY (no gRPC variant), so
+    # logs MUST target the collector HTTP endpoint (:4318, /v2/logs) even when
+    # metrics use gRPC on :4317. The full-URL override bypasses the gRPC base above.
     logs:
       enabled: true
+      endpoint: "${TELEMETRYFLOW_LOGS_ENDPOINT:-https://api.telemetryflow.id:4318/v2/logs}"
 
     # Metrics — enable when you add metric collectors (system, node_exporter…)
     metrics:
