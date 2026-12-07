@@ -90,11 +90,6 @@ func TestExpandEnvWithDefault(t *testing.T) {
 			// Ensure a clean slate for the keys this case touches.
 			os.Unsetenv("TFO_TEST_ENDPOINT")
 			os.Unsetenv("TFO_TEST_LOGS")
-			os.Unsetenv("TFO_TEST_EMPTY")
-			os.Unsetenv("TFO_TEST_PLAIN")
-			os.Unsetenv("TFO_TEST_PLAIN_UNSET")
-			os.Unsetenv("TFO_TEST_BARE")
-			os.Unsetenv("TFO_TEST_URL")
 			if tt.envKey != "" {
 				t.Setenv(tt.envKey, tt.envVal)
 			}
