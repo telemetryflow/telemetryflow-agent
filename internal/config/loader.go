@@ -213,10 +213,36 @@ func (l *Loader) Load(configFile string) (*Config, error) {
 	return cfg, nil
 }
 
+// expandEnvWithDefault expands ${VAR}, $VAR and the POSIX ${VAR:-default} form
+// in s. Unlike os.ExpandEnv it honors ${VAR:-default}: when VAR is unset or empty
+// the default is used. os.ExpandEnv treats the whole "VAR:-default" as a single
+// variable name, so the default is silently dropped AND a set variable never
+// matches — which left the shipped configs' "${TELEMETRYFLOW_ENDPOINT:-...:4317}",
+// backend-endpoint, and HTTP-only logs "${TELEMETRYFLOW_LOGS_ENDPOINT:-...:4318/v2/logs}"
+// defaults expanding to empty. An empty logs endpoint falls back to the gRPC :4317
+// host, so logs POST HTTP into the gRPC port and ingestion fails. This expander
+// keeps plain ${VAR}/$VAR behavior identical to os.ExpandEnv.
+func expandEnvWithDefault(s string) string {
+	return os.Expand(s, func(key string) string {
+		// os.Expand hands us the full brace content, e.g. "VAR:-default".
+		name, def, hasDefault := key, "", false
+		if n, d, found := strings.Cut(key, ":-"); found {
+			name, def, hasDefault = n, d, true
+		}
+		if v, ok := os.LookupEnv(name); ok && v != "" {
+			return v
+		}
+		if hasDefault {
+			return def
+		}
+		return ""
+	})
+}
+
 // preprocess runs the three-stage transform pipeline on raw config bytes
 // before they reach viper/YAML:
 //  1. migration.ApplyLatest — schema upgrades for older configs
-//  2. os.ExpandEnv          — ${VAR} substitution (always on)
+//  2. expandEnvWithDefault  — ${VAR} / ${VAR:-default} substitution (always on)
 //  3. secret.Resolver       — @{store:key} substitution (when wired)
 //
 // Failures in (1) and (3) are logged but non-fatal — the config still parses
@@ -235,8 +261,8 @@ func (l *Loader) preprocess(raw []byte) string {
 		}
 	}
 
-	// Stage 2: ${VAR} env-var interpolation (legacy behaviour preserved).
-	expanded := os.ExpandEnv(string(raw))
+	// Stage 2: ${VAR} / ${VAR:-default} env-var interpolation (always on).
+	expanded := expandEnvWithDefault(string(raw))
 
 	// Stage 3: @{store:key} secret resolution.
 	if l.secretResolver != nil {
