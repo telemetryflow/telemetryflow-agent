@@ -63,10 +63,12 @@ kubernetes:
 
   # Backend sync
   sync_to_backend: true
-  sync_interval: 60s
-  # Per-request deadline for a single state-sync POST. Keep below sync_interval.
-  # Raise this if large clusters hit "context deadline exceeded" on sync.
-  sync_timeout: 50s
+  # State-sync cadence + per-request deadline. Keep sync_timeout < sync_interval so a
+  # slow sync never overlaps the next tick. The old 50s default timed out on large
+  # clusters (≈675 events + per-pod log bundles → "context deadline exceeded"); if
+  # still slow, trim payload (pod_logs_tail_lines, events) rather than raising further.
+  sync_interval: 120s
+  sync_timeout: 90s
 
   # Control plane metrics
   apiserver_metrics: true
